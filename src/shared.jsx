@@ -1,0 +1,233 @@
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { Activity, CalendarDays, ChevronRight, ClipboardList, FileText, FlaskConical, HeartPulse, House, LogOut, Stethoscope, UsersRound } from 'lucide-react';
+const TrendChart = lazy(() => import('./TrendChart'));
+
+export const roles = {
+  patient: { name: 'Patient', icon: HeartPulse, summary: 'Appointments, results and follow-up dates', pages: [
+    ['home', 'Home', House], ['booking', 'Appointments', CalendarDays], ['records', 'Records', FileText], ['family', 'Family access', UsersRound],
+  ] },
+  family: { name: 'Family', icon: UsersRound, summary: 'Book for a family member', pages: [
+    ['home', 'Home', House], ['booking', 'Appointments', CalendarDays],
+  ] },
+  doctor: { name: 'Doctor', icon: Stethoscope, summary: 'OPD queue, patient history and home reviews', pages: [
+    ['today', 'Today’s OPD', CalendarDays], ['reviews', 'Home reviews', ClipboardList], ['patients', 'Patients', UsersRound],
+  ] },
+  anm: { name: 'ANM', icon: House, summary: 'Home visits and assisted booking', pages: [
+    ['visits', 'Home visits', House], ['booking', 'Appointments', CalendarDays], ['patients', 'Patients', UsersRound],
+  ] },
+  lab: { name: 'Lab', icon: FlaskConical, summary: 'Test orders and published results', pages: [
+    ['worklist', 'Worklist', ClipboardList], ['published', 'Published', FileText],
+  ] },
+};
+
+export async function api(path, method = 'GET', body) {
+  const config = { method, credentials: 'same-origin' };
+  if (body !== undefined) {
+    config.headers = { 'Content-Type': 'application/json' };
+    config.body = JSON.stringify(body);
+  }
+  const response = await fetch('/api' + path, config);
+  if (response.status === 204) return null;
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'The request could not be completed.');
+  return result;
+}
+
+const calendar = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+export const displayDate = (value) => value ? calendar.format(new Date(value.length === 10 ? value + 'T00:00:00+05:30' : value)) : '—';
+export const initials = (name) => name.split(' ').filter(Boolean).slice(0, 2).map((word) => word[0]).join('');
+export const bookingLabels = { anm: 'Booked by ANM', patient: 'Self-booked', family: 'Booked by family', doctor: 'Booked by clinic' };
+export const visitWindow = (visit) => visit.visit_window === 'any-time' ? 'Any time' : visit.visit_window === 'morning' ? 'Morning' : 'Afternoon';
+const statusLabels = {
+  booked: 'Booked', 'checked-in': 'Checked in', 'in-progress': 'In consultation', completed: 'Completed',
+  cancelled: 'Cancelled', 'no-show': 'Did not attend', due: 'Due', submitted: 'Awaiting review',
+  reviewed: 'Clinician replied', pending: 'Pending', published: 'Published',
+};
+export const activeBooking = (row) => ['booked', 'checked-in', 'in-progress'].includes(row.status);
+
+export function useRemote(loader, dependencies) {
+  const [state, setState] = useState({ value: null, error: '', loading: true });
+  useEffect(() => {
+    let active = true;
+    let timer;
+    async function load(initial) {
+      if (initial) setState({ value: null, error: '', loading: true });
+      try {
+        const value = await loader();
+        if (active) setState({ value, error: '', loading: false });
+      } catch (error) {
+        if (active) setState((previous) => ({ ...previous, error: error.message, loading: false }));
+      }
+    }
+    load(true);
+    if (dependencies.includes('poll')) timer = setInterval(() => load(false), 20_000);
+    return () => { active = false; clearInterval(timer); };
+  }, dependencies);
+  return state;
+}
+
+export function Brand() {
+  return <a className="brand" href="/"><span className="brand-mark"><Activity size={23} aria-hidden /></span><span>Rural Care Connect</span></a>;
+}
+
+export function Panel({ title, description, action, children, className = '' }) {
+  return <section className={`panel ${className}`}>
+    {title && <div className="panel-heading">
+      <div><h2>{title}</h2>{description && <p>{description}</p>}</div>{action}
+    </div>}
+    {children}
+  </section>;
+}
+
+export function PageHeading({ title, description, action }) {
+  return <div className="page-heading"><div><h1>{title}</h1>{description && <p>{description}</p>}</div>{action}</div>;
+}
+
+export const Badge = ({ value }) => <span className={`badge badge-${value}`}>{statusLabels[value] || value}</span>;
+export const Priority = ({ visit }) => visit.priority === 'priority' ? <span className="badge badge-due">Priority</span> : null;
+export const Hint = ({ children }) => <p className="muted">{children}</p>;
+export const ErrorMessage = ({ children }) => children ? <p className="error" role="alert">{children}</p> : null;
+export const Empty = ({ children }) => <p className="empty">{children}</p>;
+
+export function Field({ label, children }) {
+  return <label className="field"><span>{label}</span>{children}</label>;
+}
+
+export function SelectField({ label, children, ...props }) {
+  return <Field label={label}><select {...props}>{children}</select></Field>;
+}
+
+export function ActionForm({ action, label, children, className = '' }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event) {
+    event.preventDefault();
+    if (busy) return;
+    const form = event.currentTarget;
+    setBusy(true);
+    setError('');
+    try {
+      await action(Object.fromEntries(new FormData(form)), form);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <form onSubmit={submit} className={`form ${className}`}>
+    {children}
+    <ErrorMessage>{error}</ErrorMessage>
+    <div><button className="button primary" disabled={busy}>{busy ? 'Saving…' : label}</button></div>
+  </form>;
+}
+
+export function DataRow({ title, detail, icon: Icon, right, selected, onClick }) {
+  const children = <>{Icon && <span className="small-icon"><Icon size={17} aria-hidden /></span>}
+    <span className="row-text"><strong>{title}</strong>{detail && <span>{detail}</span>}</span>
+    {right}{onClick && <ChevronRight className="row-chevron" size={17} aria-hidden />}</>;
+  return onClick
+    ? <button type="button" className={`data-row ${selected ? 'selected' : ''}`} onClick={onClick}>{children}</button>
+    : <div className="data-row">{children}</div>;
+}
+
+export function BookingForm({ patient, facilities, day, assisted, onBooked }) {
+  const [facilityId, setFacility] = useState(patient.clinic_id);
+  const [chosenDay, setDay] = useState(day);
+  const [entry, setEntry] = useState('appointment');
+  const [revision, revise] = useState(0);
+  const walkIn = entry === 'walk-in';
+  const options = useRemote(() => {
+    if (walkIn || !chosenDay) return Promise.resolve({ slots: [] });
+    const search = new URLSearchParams({ patientId: patient.id, facilityId, day: chosenDay });
+    return api('/slots?' + search);
+  }, [patient.id, facilityId, chosenDay, entry, revision]);
+  return <ActionForm label={walkIn ? 'Add to today’s queue' : 'Book appointment'} action={async (body, form) => {
+    await api('/appointments', 'POST', { ...body, walkIn, patientId: patient.id, day: chosenDay, facilityId });
+    form.elements.reason.value = '';
+    revise((value) => value + 1);
+    await onBooked(walkIn ? 'Patient checked in.' : 'Appointment booked.');
+  }}>
+    {assisted && <SelectField label="Visit type" value={entry} onChange={(event) => setEntry(event.target.value)}>
+      <option value="appointment">Book an in-person appointment</option><option value="walk-in">Check in a walk-in today</option>
+    </SelectField>}
+    <div className="form-grid">
+      <SelectField label="Clinic" value={facilityId} required onChange={(event) => setFacility(event.target.value)}>
+        {facilities.map((facility) => <option key={facility.id} value={facility.id}>{facility.name}</option>)}
+      </SelectField>
+      {!walkIn && <Field label="Date"><input type="date" value={chosenDay} min={day} required onChange={(event) => setDay(event.target.value)} /></Field>}
+    </div>
+    {!walkIn && <SelectField label="Available time" name="time" key={facilityId + chosenDay + revision} defaultValue="" required>
+      <option value="" disabled>{options.loading ? 'Finding available times…' : options.value?.slots.length ? 'Select a time' : 'No times available'}</option>
+      {options.value?.slots.map((slot) => <option key={slot}>{slot}</option>)}
+    </SelectField>}
+    <ErrorMessage>{options.error}</ErrorMessage>
+    <Field label="Reason for the visit"><input name="reason" required maxLength={150} placeholder="e.g. Routine follow-up" /></Field>
+  </ActionForm>;
+}
+
+export function Appointments({ items, onChange, staff = false }) {
+  if (!items.length) return <Empty>No appointments to show.</Empty>;
+  return <div className="row-list">{items.map((item) => <div key={item.id} className="data-row appointment-row">
+    <span className="small-icon"><CalendarDays size={17} aria-hidden /></span>
+    <div className="row-text">
+      <strong>{staff ? item.patient_name + ' · ' + item.facility : item.facility}</strong>
+      <span>{displayDate(item.day)} · {item.walk_in ? 'Walk-in' : item.time} · {bookingLabels[item.booking_role]}</span>
+      {item.queue_position != null && <span>Queue position {item.queue_position}</span>}
+    </div>
+    <Badge value={item.status} />
+    {onChange && item.status === 'booked' && <div className="inline-actions">
+      {staff && item.is_today && <button className="button small" onClick={() => onChange(item.id, 'checked-in')}>Check in</button>}
+      <button className="button quiet small" onClick={() => onChange(item.id, 'cancelled')}>Cancel</button>
+    </div>}
+  </div>)}</div>;
+}
+
+export function Results({ results }) {
+  if (!results.length) return <Empty>No published results yet.</Empty>;
+  const groups = new Map();
+  for (const result of results) {
+    const label = result.test + ' · ' + result.result_unit;
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(result);
+  }
+  return <div className="stack">{[...groups].map(([label, group]) => {
+    const sorted = [...group].sort((a, b) => a.result_day.localeCompare(b.result_day));
+    const latest = sorted.at(-1);
+    const data = sorted.map((result) => ({ day: displayDate(result.result_day), value: result.result_value }));
+    return <div className="result-group" key={label}>
+      <div className="result-top"><h3>{label}</h3><strong>{latest.result_value} {latest.result_unit}</strong></div>
+      {data.length > 1 && <Suspense fallback={<p className="muted">Loading trend…</p>}>
+        <TrendChart data={data} label={label} unit={latest.result_unit} test={latest.test} />
+      </Suspense>}
+      {sorted.slice().reverse().map((result) => <details className="record" id={`lab-${result.id}`} key={result.id}>
+        <summary>{displayDate(result.result_day)} · {result.result_value} {result.result_unit}</summary>
+        <p>{result.facility}{result.result_note && ' · ' + result.result_note}</p>
+      </details>)}
+    </div>;
+  })}</div>;
+}
+
+export function Shell({ user, page, go, logout, children }) {
+  const role = roles[user.role];
+  const RoleIcon = role.icon;
+  return <div className={`workspace role-${user.role}`}>
+    <a className="skip-link" href="#main">Skip to main content</a>
+    <aside className="sidebar">
+      <Brand />
+      <div className="profile"><span className="avatar">{initials(user.name)}</span><div><strong>{user.name}</strong><span>{user.facility || role.name + ' workspace'}</span></div></div>
+      <nav className="side-nav" aria-label={role.name + ' navigation'}>
+        {role.pages.map(([id, label, Icon]) => <button key={id} type="button" aria-current={page === id ? 'page' : undefined} onClick={() => go(id)}>
+          <Icon size={18} aria-hidden /><span>{label}</span>
+        </button>)}
+      </nav>
+      <button className="button quiet switch-desktop" onClick={logout}><LogOut size={17} aria-hidden /> Switch workspace</button>
+    </aside>
+    <div className="main-area">
+      <header className="topbar">
+        <div className="breadcrumb"><RoleIcon size={16} aria-hidden /> {role.name} <span> / </span><strong>{role.pages.find(([id]) => id === page)?.[1]}</strong></div>
+        <div className="top-actions"><span className="demo-label">Demo data</span><button type="button" className="button quiet switch-mobile" onClick={logout} aria-label="Switch workspace"><LogOut size={18} aria-hidden /></button></div>
+      </header>
+      <main id="main" className="content">{children}</main>
+    </div>
+  </div>;
+}
