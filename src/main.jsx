@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CheckCircle2 } from 'lucide-react';
 import '@fontsource-variable/inter';
@@ -16,21 +16,35 @@ function Workspace({ user, leave, signOutError }) {
   const [version, setVersion] = useState(0);
   const [notice, setNotice] = useState(null);
   const [loadError, setLoadError] = useState('');
+  const requestId = useRef(0);
   const refresh = useCallback(async () => {
-    const next = await api('/workspace');
-    if (next.user.id !== user.id) {
-      setState(null);
-      throw new Error('This browser is signed into a different account. Sign in again to continue.');
+    const request = ++requestId.current;
+    try {
+      const next = await api('/workspace');
+      if (request !== requestId.current) return;
+      if (next.user.id !== user.id) {
+        setState(null);
+        throw new Error('This browser is signed into a different account. Sign in again to continue.');
+      }
+      setState(next);
+      setLoadError('');
+    } catch (error) {
+      if (request !== requestId.current) return;
+      if (error.status === 401) setState(null);
+      setLoadError(error.message);
     }
-    setState(next);
-    setLoadError('');
   }, [user.id]);
 
   useEffect(() => {
-    const load = () => refresh().catch((error) => setLoadError(error.message));
-    load();
-    const interval = setInterval(load, 20_000);
-    return () => clearInterval(interval);
+    const onVisibilityChange = () => { if (!document.hidden) refresh(); };
+    refresh();
+    const interval = setInterval(refresh, 20_000);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      requestId.current += 1;
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [refresh]);
   useEffect(() => {
     if (notice?.type !== 'success') return undefined;
@@ -51,7 +65,7 @@ function Workspace({ user, leave, signOutError }) {
       return;
     }
     setVersion((previous) => previous + 1);
-    await refresh().catch((error) => setLoadError(error.message));
+    await refresh();
   }
   const View = { patient: PatientWorkspace, family: PatientWorkspace, doctor: DoctorWorkspace, anm: AnmWorkspace, lab: LabWorkspace }[user.role];
   return <Shell user={user} page={page} go={go} logout={leave}>

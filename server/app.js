@@ -2,15 +2,16 @@ import express from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { clinicTimes, createStore, currentClinicTime, newId, stamp, testTypes, today } from './store.js';
+import { clinicDay, clinicTimes, createStore, currentClinicTime, newId, stamp, testTypes, today } from './store.js';
 import { answerFromRecords } from './brief.js';
-import { checkPassword, normalizeAccount } from './passwords.js';
+import { checkPassword, normalizeAccount, passwordCredential, validPassword } from './passwords.js';
 
 const cookieName = 'rural_care_session';
 const sessionTime = 8 * 60 * 60 * 1000;
 const hash = (text) => createHash('sha256').update(text).digest('hex');
 const sessionHash = (token) => hash('password-session:' + token);
 const loginWindow = 15 * 60 * 1000;
+const activationWindow = 24 * 60 * 60 * 1000;
 
 function requireValue(condition, message, status = 400) {
   if (condition) return;
@@ -80,7 +81,8 @@ export function createApp({
     const scope = patientScope[user.role];
     if (!scope) return [];
     const [where, params] = scope;
-    return all(`SELECT p.id, p.name, p.age, p.village, p.clinic_id, p.condition,
+    return all(`SELECT p.id, p.name, p.age, p.village, p.block, p.clinic_id, p.condition,
+      p.account_id IS NOT NULL AS has_account,
       f.name AS clinic FROM patient p JOIN facility f ON f.id = p.clinic_id
       WHERE ${where} ${id ? 'AND p.id = ?' : ''} ORDER BY p.name`, ...params(user), ...(id ? [id] : []));
   }
@@ -156,13 +158,42 @@ export function createApp({
     res.cookie(cookieName, token, { ...cookieOptions, maxAge: sessionTime }).json({ user });
   });
 
+  app.post('/api/account-setup', async (req, res) => {
+    const body = req.body ?? {};
+    const code = typeof body.code === 'string' ? body.code.replace(/[\s-]/g, '').toUpperCase() : '';
+    requireValue(/^[0-9A-F]{24}$/.test(code), 'Enter the complete setup code.');
+    requireValue(validPassword(body.password), 'Use a password that is 12 to 128 characters long.');
+    const codeHash = hash('account-setup:' + code);
+    const setup = get(`SELECT s.patient_id, s.account_role, p.name, p.account_id FROM account_setup s
+      JOIN patient p ON s.patient_id = p.id WHERE s.token_hash = ? AND s.expires_at > ?`, codeHash, Date.now());
+    requireValue(setup && (body.role == null || body.role === setup.account_role) && (setup.account_role === 'family' || !setup.account_id),
+      'That setup code is no longer valid. Ask for a new code.', 404);
+    const isPatient = setup.account_role === 'patient';
+    const name = isPatient ? setup.name : text(body.name, 'your full name', 90);
+    const id = isPatient ? setup.patient_id.toLowerCase() : 'fam-' + newId().slice(0, 12).replace('-', '');
+    const credential = await passwordCredential(body.password);
+    transaction(() => {
+      const claimed = run('DELETE FROM account_setup WHERE token_hash = ? AND expires_at > ?', codeHash, Date.now());
+      requireValue(claimed.changes === 1, 'That setup code is no longer valid. Ask for a new code.', 404);
+      run('INSERT INTO account (id, name, role) VALUES (?, ?, ?)', id, name, setup.account_role);
+      run('INSERT INTO credential VALUES (?, ?, ?)', id, credential.salt, credential.hash);
+      if (isPatient) {
+        const linked = run('UPDATE patient SET account_id = ? WHERE id = ? AND account_id IS NULL', id, setup.patient_id);
+        requireValue(linked.changes === 1, 'This patient already has a sign-in account.', 409);
+      } else {
+        run('INSERT INTO family_access VALUES (?, ?)', setup.patient_id, id);
+      }
+    });
+    res.status(201).json({ account: id });
+  });
+
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
   app.use('/api', (req, _res, next) => {
     const token = tokenFrom(req);
     req.user = token && get(`${accountInfo} JOIN session s ON a.id = s.account_id
       WHERE s.token_hash = ? AND s.expires_at > ?`, sessionHash(token), Date.now());
-    requireValue(req.user, 'Open a workspace to continue.', 401);
+    requireValue(req.user, 'Sign in to continue.', 401);
     next();
   });
 
@@ -179,13 +210,15 @@ export function createApp({
       const labs = all(`${labSelect} WHERE l.facility_id = ? ORDER BY l.published_at IS NOT NULL, l.ordered_at DESC`, user.facility_id);
       return res.json({ user, day, labs, testUnits: testTypes });
     }
-    const block = user.block ?? (patients[0] && get('SELECT block FROM patient WHERE id = ?', patients[0].id)?.block);
-    const facilities = all("SELECT id, name, type FROM facility WHERE block = ? AND type IN ('PHC', 'CHC') ORDER BY type DESC", block ?? '');
+    const blocks = user.block ? [user.block] : [...new Set(patients.map((patient) => patient.block))];
+    const facilities = blocks.length ? all(`SELECT id, name, type, block FROM facility
+      WHERE block IN (${blocks.map(() => '?').join(', ')}) AND type IN ('PHC', 'CHC') ORDER BY type DESC, name`, ...blocks) : [];
     const appointments = user.role === 'doctor'
       ? all(`${appointmentSelect} WHERE a.facility_id = ? AND a.day = ?
           ORDER BY CASE WHEN a.status = 'in-progress' THEN 0 WHEN a.status = 'checked-in' THEN 1 ELSE 2 END,
           a.checked_at, a.time, a.id`, user.facility_id, day)
-      : patients.flatMap((p) => all(`${appointmentSelect} WHERE a.patient_id = ? AND a.day >= ? ORDER BY a.day, a.time`, p.id, day));
+      : patients.flatMap((p) => all(`${appointmentSelect} WHERE a.patient_id = ? AND a.day >= date(?, ?)
+          ORDER BY a.day, a.time`, p.id, day, user.role === 'anm' ? '+0 days' : '-30 days'));
     const followups = user.role === 'doctor'
       ? all(`${followupSelect} WHERE f.doctor_id = ? ORDER BY f.due_day, f.assigned_at`, user.id)
       : user.role === 'anm'
@@ -199,7 +232,7 @@ export function createApp({
     if (user.role === 'family') {
       return res.json({
         user, day, facilities, followups, workers,
-        patients: patients.map(({ condition: _condition, age: _age, ...patient }) => patient),
+        patients: patients.map(({ condition: _condition, age: _age, has_account: _hasAccount, ...patient }) => patient),
         appointments: appointments.map(({ reason: _reason, ...appointment }) => appointment),
       });
     }
@@ -209,8 +242,7 @@ export function createApp({
   app.get('/api/slots', (req, res) => {
     allow(req.user, 'doctor', 'anm', 'patient', 'family');
     const patient = patientFor(req.user, req.query.patientId);
-    const block = get('SELECT block FROM patient WHERE id = ?', patient.id).block;
-    const facility = clinic(req.query.facilityId, block);
+    const facility = clinic(req.query.facilityId, patient.block);
     const day = date(req.query.day, 'appointment date');
     const taken = new Set(all(`SELECT time FROM appointment WHERE facility_id = ? AND day = ?
       AND walk_in = 0 AND status NOT IN ('cancelled', 'no-show')`, facility.id, day).map((row) => row.time));
@@ -226,7 +258,7 @@ export function createApp({
     const facility = clinic(body.clinicId, req.user.block);
     const name = text(body.name, 'the name', 90);
     const age = number(body.age, 'age', 0, 125, { integer: true });
-    const id = 'RC-' + newId().slice(0, 8).toUpperCase();
+    const id = 'RC-' + newId().replaceAll('-', '').slice(0, 12).toUpperCase();
     run(`INSERT INTO patient (id, name, age, village, block, clinic_id, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)`, id, name, age, req.user.village, req.user.block, facility.id, stamp());
     res.status(201).json({ id, name });
@@ -240,13 +272,41 @@ export function createApp({
       ? all('SELECT * FROM encounter WHERE patient_id = ? ORDER BY recorded_at DESC', patient.id)
       : [];
     const results = all(`${labSelect} WHERE l.patient_id = ? AND l.published_at IS NOT NULL ORDER BY l.result_day DESC`, patient.id);
+    const pendingLabOrders = role === 'doctor'
+      ? all(`${labSelect} WHERE l.patient_id = ? AND l.published_at IS NULL ORDER BY l.ordered_at DESC`, patient.id)
+      : [];
     const homeVisits = role === 'doctor'
       ? all(`${followupSelect} WHERE f.patient_id = ? AND f.submitted_at IS NOT NULL ORDER BY f.visited_day DESC`, patient.id)
       : [];
     const family = role === 'patient'
       ? all(`SELECT a.id, a.name FROM family_access f JOIN account a ON f.account_id = a.id WHERE f.patient_id = ?`, patient.id)
       : [];
-    res.json({ patient, visits, results, homeVisits, family });
+    res.json({ patient, visits, results, homeVisits, family, pendingLabOrders });
+  });
+
+  function issueSetupCode(req, res, role) {
+    allow(req.user, role === 'patient' ? 'anm' : 'patient');
+    const patient = patientFor(req.user, req.params.id);
+    requireValue(role !== 'patient' || !patient.has_account, 'This patient already has a sign-in account.', 409);
+    const raw = randomBytes(12).toString('hex').toUpperCase();
+    const expires = Date.now() + activationWindow;
+    transaction(() => {
+      run('DELETE FROM account_setup WHERE expires_at <= ?', Date.now());
+      run(`INSERT INTO account_setup VALUES (?, ?, ?, ?, ?) ON CONFLICT(patient_id, account_role)
+        DO UPDATE SET token_hash = excluded.token_hash, issued_by = excluded.issued_by, expires_at = excluded.expires_at`,
+      hash('account-setup:' + raw), patient.id, role, req.user.id, expires);
+    });
+    res.status(201).json({ code: raw.match(/.{4}/g).join('-'), expiresAt: new Date(expires).toISOString() });
+  }
+
+  app.post('/api/patients/:id/login-code', (req, res) => issueSetupCode(req, res, 'patient'));
+  app.post('/api/patients/:id/family-invitations', (req, res) => issueSetupCode(req, res, 'family'));
+
+  app.delete('/api/patients/:id/family-invitations', (req, res) => {
+    allow(req.user, 'patient');
+    const patient = patientFor(req.user, req.params.id);
+    run("DELETE FROM account_setup WHERE patient_id = ? AND account_role = 'family'", patient.id);
+    res.sendStatus(204);
   });
 
   app.put('/api/patients/:id/family', (req, res) => {
@@ -269,8 +329,7 @@ export function createApp({
     allow(req.user, 'anm', 'patient', 'family', 'doctor');
     const body = req.body ?? {};
     const patient = patientFor(req.user, body.patientId);
-    const block = get('SELECT block FROM patient WHERE id = ?', patient.id).block;
-    const facility = clinic(body.facilityId, block);
+    const facility = clinic(body.facilityId, patient.block);
     const walkIn = body.walkIn === true;
     const day = walkIn ? today() : date(body.day, 'appointment date');
     const timeNow = currentClinicTime();
@@ -305,9 +364,11 @@ export function createApp({
       allow(req.user, 'anm');
     } else {
       allow(req.user, 'anm', 'patient', 'family');
-      requireValue(status === 'cancelled', 'Your role cannot update the queue.', 403);
+      requireValue(status === 'cancelled' && (req.user.role === 'anm' || appointment.status === 'booked'),
+        'Only clinic staff can update a checked-in visit.', 403);
     }
     if (['checked-in', 'in-progress'].includes(status)) requireValue(appointment.day === today(), 'Check-in is for today’s visits.');
+    if (status === 'no-show') requireValue(appointment.day <= today(), 'A future appointment cannot be marked as missed.');
     const changed = run('UPDATE appointment SET status = ?, checked_at = ? WHERE id = ? AND status = ?',
       status, status === 'checked-in' ? (appointment.checked_at ?? stamp()) : appointment.checked_at,
       appointment.id, appointment.status);
@@ -347,8 +408,13 @@ export function createApp({
     requireValue(facility, 'Choose a lab in your block.');
     const reason = text(body.reason, 'the order note', 250, true);
     const id = newId();
-    run(`INSERT INTO lab_order (id, patient_id, doctor_id, facility_id, test, ordered_at, reason)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`, id, patient.id, req.user.id, facility.id, body.test, stamp(), reason);
+    transaction(() => {
+      requireValue(!get(`SELECT id FROM lab_order WHERE patient_id = ? AND facility_id = ? AND test = ?
+        AND published_at IS NULL`, patient.id, facility.id, body.test),
+      'This patient already has a pending order for that test at this lab.', 409);
+      run(`INSERT INTO lab_order (id, patient_id, doctor_id, facility_id, test, ordered_at, reason)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`, id, patient.id, req.user.id, facility.id, body.test, stamp(), reason);
+    });
     res.status(201).json({ id });
   });
 
@@ -366,7 +432,8 @@ export function createApp({
     const result = number(body.value, 'result', 0, 10000);
     const day = date(body.day, 'result date');
     const note = text(body.note, 'the result comments', 1200, true);
-    requireValue(day <= today(), 'The result date cannot be in the future.');
+    requireValue(day >= clinicDay(order.ordered_at) && day <= today(),
+      'Choose a result date between the order date and today.');
     const changed = run(`UPDATE lab_order SET result_value = ?, result_unit = ?, result_day = ?,
       result_note = ?, published_at = ?, technician_id = ? WHERE id = ? AND published_at IS NULL`,
     result, testTypes[order.test], day, note, stamp(), req.user.id, order.id);
@@ -414,7 +481,10 @@ export function createApp({
     const body = req.body ?? {};
     const observations = text(body.observations, 'the visit observations');
     const day = date(body.day, 'visit date');
-    requireValue(day <= today(), 'The visit date cannot be in the future.');
+    const task = get('SELECT assigned_at, status FROM followup WHERE id = ? AND anm_id = ?', req.params.id, req.user.id);
+    requireValue(task?.status === 'due', 'This visit is unavailable or already submitted.', 409);
+    requireValue(day >= clinicDay(task.assigned_at) && day <= today(),
+      'Choose a visit date between the assigned date and today.');
     const glucose = number(body.glucose, 'glucose reading', 0, 2000, { optional: true });
     const glucoseType = glucose == null ? null : body.glucoseType;
     requireValue(glucose == null || ['Fasting', 'Random', 'Post-meal'].includes(glucoseType), 'Choose the glucose reading type.');
@@ -442,6 +512,14 @@ export function createApp({
     const changed = run(`UPDATE followup SET status = 'completed', completed_at = ?
       WHERE id = ? AND anm_id = ? AND status = 'reviewed'`, stamp(), req.params.id, req.user.id);
     requireValue(changed.changes === 1, 'There is no clinician response to acknowledge.', 409);
+    res.sendStatus(204);
+  });
+
+  app.post('/api/followups/:id/cancel', (req, res) => {
+    allow(req.user, 'doctor');
+    const changed = run("UPDATE followup SET status = 'cancelled' WHERE id = ? AND doctor_id = ? AND status = 'due'",
+      req.params.id, req.user.id);
+    requireValue(changed.changes === 1, 'Only a scheduled visit can be cancelled.', 409);
     res.sendStatus(204);
   });
 

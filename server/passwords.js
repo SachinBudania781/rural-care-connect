@@ -22,15 +22,20 @@ export async function checkPassword(password, credential) {
   return timingSafeEqual(actual, expected) && Boolean(credential);
 }
 
-export async function setPassword(store, accountId, password) {
+export async function passwordCredential(password) {
   if (!validPassword(password)) throw new Error('Use a password that is 12 to 128 characters long.');
   const salt = randomBytes(24);
   const hash = await derive(password, salt, 64, options);
+  return { salt: salt.toString('hex'), hash: hash.toString('hex') };
+}
+
+export async function setPassword(store, accountId, password) {
+  const { salt, hash } = await passwordCredential(password);
   store.transaction(() => {
     if (!store.get('SELECT id FROM account WHERE id = ?', accountId)) throw new Error('Account does not exist.');
     store.run(`INSERT INTO credential (account_id, salt, hash) VALUES (?, ?, ?)
       ON CONFLICT(account_id) DO UPDATE SET salt = excluded.salt, hash = excluded.hash`,
-    accountId, salt.toString('hex'), hash.toString('hex'));
+    accountId, salt, hash);
     store.run('DELETE FROM session WHERE account_id = ?', accountId);
   });
 }

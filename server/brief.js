@@ -1,7 +1,9 @@
 import { BedrockRuntimeClient, ConverseCommand } from '@aws-sdk/client-bedrock-runtime';
 
 const stopWords = new Set(['about', 'after', 'before', 'could', 'does', 'have', 'last', 'patient', 'since', 'that', 'their', 'this', 'what', 'which', 'were', 'with']);
-const words = (line) => (line.toLowerCase().match(/[a-z][a-z0-9-]{2,}/g) ?? []).filter((word) => !stopWords.has(word));
+const words = (line) => (line.toLowerCase().replace(/\bbp\b/g, 'blood pressure')
+  .match(/\p{L}[\p{L}\p{M}\p{N}-]{2,}/gu) ?? []).filter((word) => !stopWords.has(word));
+const broadQuestions = ['overview', 'summary', 'summarize', 'history', 'recent', 'changed'];
 
 function displayDate(value) {
   if (value.length === 10) return value;
@@ -39,13 +41,32 @@ function retrieve(records, question) {
     lab: ['lab', 'result', 'results', 'glucose', 'sugar', 'hba1c', 'tests', 'test', 'hemoglobin'],
     home: ['anm', 'home', 'follow-up', 'reading', 'readings', 'glucose', 'pressure'],
   };
-  return records.map((record) => {
+  const ranked = records.map((record) => {
     const recordWords = new Set(words(`${record.label} ${record.excerpt}`));
     const hits = [...terms].filter((term) => recordWords.has(term)).length;
     const theme = themes[record.kind].some((term) => terms.has(term));
     return { record, score: hits * 2 + Number(theme) };
-  }).sort((a, b) => b.score - a.score || b.record.day.localeCompare(a.record.day))
-    .slice(0, 10).map(({ record }) => ({ ...record, excerpt: record.excerpt.slice(0, 1000) }));
+  }).sort((a, b) => b.score - a.score || b.record.day.localeCompare(a.record.day));
+  const relevant = broadQuestions.some((term) => terms.has(term)) ? ranked : ranked.filter(({ score }) => score > 0);
+  return relevant.slice(0, 10).map(({ record }) => ({ ...record, excerpt: record.excerpt.slice(0, 1000) }));
+}
+
+export function parseBedrockAnswer(raw, sources) {
+  let parsed;
+  try {
+    parsed = JSON.parse(raw.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, ''));
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed?.claims)) return null;
+  const allowed = new Set(sources.map((source) => source.id));
+  const claims = parsed.claims.slice(0, 5).filter((claim) =>
+    typeof claim?.text === 'string' && claim.text.length <= 600 && claim.text.trim()
+    && Array.isArray(claim.sourceIds) && claim.sourceIds.length > 0
+    && claim.sourceIds.every((id) => allowed.has(id)))
+    .map((claim) => ({ text: claim.text.trim(), sourceIds: [...new Set(claim.sourceIds)] }));
+  const missing = typeof parsed.missing === 'string' ? parsed.missing.trim().slice(0, 280) : '';
+  return claims.length || missing ? { mode: 'bedrock', claims, missing, sources } : null;
 }
 
 let client;
@@ -77,31 +98,24 @@ async function askBedrock(question, sources) {
   });
   try {
     const result = await client.send(command, { abortSignal: AbortSignal.timeout(12_000) });
-    const raw = result.output.message.content.map((part) => part.text || '').join('').trim();
-    const parsed = JSON.parse(raw.replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, ''));
-    const allowed = new Set(sources.map((source) => source.id));
-    if (!Array.isArray(parsed.claims)) return null;
-    const claims = parsed.claims.slice(0, 5).filter((claim) =>
-      typeof claim?.text === 'string' && claim.text.length <= 600 && claim.text.trim()
-      && Array.isArray(claim.sourceIds) && claim.sourceIds.length > 0
-      && claim.sourceIds.every((id) => allowed.has(id)));
-    const missing = typeof parsed.missing === 'string' ? parsed.missing.slice(0, 280) : '';
-    if (!claims.length && !missing) return null;
-    return { mode: 'bedrock', claims, missing, sources };
+    return parseBedrockAnswer(result.output.message.content.map((part) => part.text || '').join(''), sources);
   } catch (error) {
     console.warn('Bedrock brief unavailable:', error.name);
     return null;
   }
 }
 
-export async function answerFromRecords({ question, visits, results, homeVisits }) {
-  const sources = retrieve(recordSources({ visits, results, homeVisits }), question);
-  const answer = await askBedrock(question, sources);
+export async function answerFromRecords({ question, visits, results, homeVisits }, generate = askBedrock) {
+  const records = recordSources({ visits, results, homeVisits });
+  const sources = retrieve(records, question);
+  const answer = sources.length ? await generate(question, sources) : null;
   if (answer) return answer;
   return {
     mode: 'source-search',
     claims: [],
-    missing: sources.length ? '' : 'No clinic notes, published lab results, or submitted home visits are on record.',
+    missing: sources.length ? '' : records.length
+      ? 'No matching records for this question.'
+      : 'No clinic notes, published lab results, or submitted home visits are on record.',
     sources,
   };
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, Eye, EyeOff, HeartPulse } from 'lucide-react';
 import { Aurora, GlassCross, GlassOrb, useTilt } from './Glass3D';
-import { ErrorMessage } from './shared';
+import { api, ErrorMessage } from './shared';
 import './login.css';
 
 const portals = {
@@ -35,6 +35,50 @@ function splashSeen() {
   }
 }
 
+function AccountSetup({ onFinish, onBack }) {
+  const [role, setRole] = useState('patient');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event) {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(event.currentTarget));
+    if (values.password !== values.confirm) {
+      setError('The passwords do not match.');
+      return;
+    }
+    setError('');
+    setBusy(true);
+    try {
+      const result = await api('/account-setup', 'POST', { role, code: values.code, name: values.name, password: values.password });
+      onFinish(result.account);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <>
+    <h2>Set up your account</h2>
+    <p className="ob-login2-sub">Use the one-time code from your ANM or family member.</p>
+    <form className="ob-login-form" onSubmit={submit}>
+      <label className="ob-field"><span>Account type</span>
+        <select aria-label="Account type" value={role} onChange={(event) => setRole(event.target.value)} disabled={busy}>
+          <option value="patient">Patient</option><option value="family">Family member</option>
+        </select>
+      </label>
+      <label className="ob-field"><span>Setup code</span>
+        <input name="code" required maxLength={40} autoComplete="off" autoCapitalize="characters" spellCheck={false} />
+      </label>
+      {role === 'family' && <label className="ob-field"><span>Full name</span><input name="name" autoComplete="name" required maxLength={90} /></label>}
+      <label className="ob-field"><span>New password</span><input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
+      <label className="ob-field"><span>Confirm new password</span><input name="confirm" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
+      <ErrorMessage>{error}</ErrorMessage>
+      <button className="ob-cta" disabled={busy}>{busy ? 'Setting up…' : 'Set password'}<span><ArrowRight size={18} aria-hidden /></span></button>
+      <button className="ob-textlink" type="button" disabled={busy} onClick={onBack}>Back to sign in</button>
+    </form>
+  </>;
+}
+
 export default function Login({ initialPortal, signIn, startupError }) {
   const [portal, setPortal] = useState(portals[initialPortal] ? initialPortal : 'patient');
   const [screen, setScreen] = useState(() => splashSeen() ? 'signin' : 'splash');
@@ -44,6 +88,8 @@ export default function Login({ initialPortal, signIn, startupError }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [help, showHelp] = useState(false);
+  const [setup, setSetup] = useState(false);
+  const [createdAccount, setCreatedAccount] = useState('');
   const selected = portals[portal];
   const tilt = useTilt(10);
 
@@ -57,6 +103,7 @@ export default function Login({ initialPortal, signIn, startupError }) {
     setPassword('');
     setShowPassword(false);
     showHelp(false);
+    setCreatedAccount('');
     setError('');
   }
 
@@ -95,13 +142,20 @@ export default function Login({ initialPortal, signIn, startupError }) {
     </section>
     <section className="ob-login2-panel">
       <div className="ob-login2-card">
-        <button type="button" className="ob-back ob-login2-backsplash" onClick={() => setScreen('splash')} aria-label="Back"><ArrowLeft size={18} aria-hidden /></button>
+        <button type="button" className="ob-back ob-login2-backsplash" onClick={() => setup ? setSetup(false) : setScreen('splash')} aria-label="Back"><ArrowLeft size={18} aria-hidden /></button>
+        {setup ? <AccountSetup onBack={() => setSetup(false)} onFinish={(id) => {
+          setSetup(false);
+          setAccount(id);
+          setCreatedAccount(id);
+          setPassword('');
+        }} /> : <>
         <h2>Sign in</h2>
         <p className="ob-login2-sub">{selected.title}</p>
         <div className="ob-segment" role="group" aria-label="Choose your workspace">
           {Object.entries(portals).map(([key, item]) => <button key={key} type="button" className={portal === key ? 'active' : ''}
             aria-pressed={portal === key} disabled={busy} onClick={() => choose(key)}>{item.label}</button>)}
         </div>
+        {createdAccount && <p className="ob-account-created" role="status">Your account ID is <strong>{createdAccount}</strong>. Save it for your next sign-in.</p>}
         <form className="ob-login-form" onSubmit={submit}>
           <label className="ob-field" htmlFor="account-id"><span>{selected.identifier}</span>
             <input id="account-id" name="username" autoComplete="username" autoCapitalize="none" spellCheck="false"
@@ -121,7 +175,9 @@ export default function Login({ initialPortal, signIn, startupError }) {
           {help && <p className="ob-reset-help">Contact your facility administrator to reset your password.</p>}
           <ErrorMessage>{error || startupError}</ErrorMessage>
           <button className="ob-cta" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<span><ArrowRight size={18} aria-hidden /></span></button>
+          {portal === 'patient' && <button className="ob-textlink" type="button" disabled={busy} onClick={() => setSetup(true)}>Set up a patient or family account</button>}
         </form>
+        </>}
       </div>
     </section>
   </main>;

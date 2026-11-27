@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { CalendarDays, ClipboardList, FlaskConical, House, Stethoscope } from 'lucide-react';
 import {
-  ActionForm, api, Badge, DataRow, displayDate, Empty, ErrorMessage, Field, Hint, PageHeading, Panel, Priority, Results, SelectField, useRemote, visitWindow,
+  ActionForm, api, Badge, clinicDay, DataRow, displayDate, Empty, ErrorMessage, Field, Hint, PageHeading, Panel,
+  Priority, Results, SelectField, showMobileDetail, useRemote, visitWindow,
 } from './shared';
 import { HomeReading, PatientList, VisitNotes } from './people';
 
@@ -43,6 +44,8 @@ function CaseWorkspace({ patient, selectedAppointment, state, version, commit, t
   const details = useRemote(() => api('/patients/' + patient.id), [patient.id, version, 'poll']);
   const labOptions = useRemote(() => api('/labs'), [patient.id]);
   const workers = state.workers.filter((worker) => worker.village === patient.village);
+  const mayComplete = selectedAppointment && ['checked-in', 'in-progress'].includes(selectedAppointment.status);
+  const lockNote = Boolean(selectedAppointment && !mayComplete);
 
   function openSource(id) {
     setSourceId(id);
@@ -67,7 +70,7 @@ function CaseWorkspace({ patient, selectedAppointment, state, version, commit, t
   }, [tab, sourceId, details.value]);
 
   const tabs = [['brief', 'Brief'], ['history', 'History'], ['visit', 'Visit note'], ['lab', 'Order test'], ['home', 'Home follow-up']];
-  return <Panel title={patient.name} description={[patient.id, patient.age + ' years', patient.village, patient.condition].filter(Boolean).join(' · ')}
+  return <Panel id="patient-record-detail" title={patient.name} description={[patient.id, patient.age + ' years', patient.village, patient.condition].filter(Boolean).join(' · ')}
     action={selectedAppointment && <Badge value={selectedAppointment.status} />}>
     <div className="tabbar" aria-label="Patient record sections">{tabs.map(([id, label]) =>
       <button type="button" key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>
@@ -84,12 +87,11 @@ function CaseWorkspace({ patient, selectedAppointment, state, version, commit, t
         </details>) : <Empty>No submitted home visits yet.</Empty>}
       </div>
     </div>)}
-    {tab === 'visit' && <ActionForm key={selectedAppointment?.id ?? 'record'} label={selectedAppointment && selectedAppointment.status !== 'completed' ? 'Save note and complete appointment' : 'Save clinic note'}
+    {tab === 'visit' && lockNote && <Empty>{selectedAppointment.status === 'booked'
+      ? 'Check in the patient to start the visit note.' : 'This appointment is closed. Open History to view its clinic note.'}</Empty>}
+    {tab === 'visit' && !lockNote && <ActionForm key={selectedAppointment?.id ?? 'record'} label={mayComplete ? 'Save note and complete appointment' : 'Save clinic note'}
       action={async (body, form) => {
-        if (selectedAppointment && selectedAppointment.status !== 'completed') {
-          if (selectedAppointment.status === 'booked') throw new Error('Check in the patient before saving this appointment note.');
-          body.appointmentId = selectedAppointment.id;
-        }
+        if (mayComplete) body.appointmentId = selectedAppointment.id;
         await api('/patients/' + patient.id + '/encounters', 'POST', body);
         form.reset();
         await commit(null, 'Clinic note saved.');
@@ -112,6 +114,13 @@ function CaseWorkspace({ patient, selectedAppointment, state, version, commit, t
         </div>
         <Field label="Order note (optional)"><input name="reason" maxLength={250} /></Field>
       </ActionForm> : <Empty>{labOptions.loading ? 'Loading lab options…' : 'No lab is available in this block.'}</Empty>}
+      <div className="lab-order-status">
+        <h3 className="subheading">Pending orders</h3>
+        {details.value?.pendingLabOrders.length ? <div className="row-list">
+          {details.value.pendingLabOrders.map((order) => <DataRow key={order.id} icon={FlaskConical} title={order.test}
+            detail={order.facility + ' · ' + displayDate(order.ordered_at)} right={<Badge value="pending" />} />)}
+        </div> : !details.loading && <Empty>No pending test orders for this patient.</Empty>}
+      </div>
     </>}
     {tab === 'home' && <>
       {workers.length ? <ActionForm label="Assign home visit" action={async (body, form) => {
@@ -147,11 +156,14 @@ export function DoctorWorkspace({ state, page, go, commit, version }) {
   function choose(id, booking = '') {
     selectPatient(id);
     selectAppointment(booking);
+    showMobileDetail('patient-record-detail');
   }
   function openFromReview(id) {
-    choose(review.patient_id);
+    selectPatient(review.patient_id);
+    selectAppointment('');
     setSourceId(id ?? null);
     go('patients');
+    if (!id) showMobileDetail('patient-record-detail');
   }
   const update = (item, status) => commit(() => api('/appointments/' + item.id, 'PATCH', { status }), 'Queue updated.');
   const casePanel = patient ? <CaseWorkspace key={patient.id} patient={patient} selectedAppointment={appointment} state={state}
@@ -165,7 +177,8 @@ export function DoctorWorkspace({ state, page, go, commit, version }) {
     </div>
   </div>;
   if (page === 'reviews') {
-    const ordered = [...followups].sort((a, b) => Number(b.status === 'submitted') - Number(a.status === 'submitted')
+    const order = { submitted: 0, due: 1, reviewed: 2, completed: 3, cancelled: 4 };
+    const ordered = [...followups].sort((a, b) => order[a.status] - order[b.status]
       || Number(b.priority === 'priority') - Number(a.priority === 'priority') || a.due_day.localeCompare(b.due_day));
     return <div className="stack">
       <PageHeading title="Home reviews" description="Review ANM observations and send back the next action." />
@@ -173,11 +186,12 @@ export function DoctorWorkspace({ state, page, go, commit, version }) {
         <Panel title="Assigned home follow-ups">
           {ordered.length ? <div className="row-list">{ordered.map((item) => <DataRow key={item.id} title={item.patient_name}
             detail={displayDate(item.due_day) + ' · ' + visitWindow(item) + ' · ' + item.anm_name} icon={House}
-            right={<span className="badges"><Priority visit={item} /><Badge value={item.status} /></span>} selected={item.id === reviewId} onClick={() => selectReview(item.id)} />)}</div>
+            right={<span className="badges"><Priority visit={item} /><Badge value={item.status} /></span>} selected={item.id === reviewId}
+            onClick={() => { selectReview(item.id); showMobileDetail('home-review-detail'); }} />)}</div>
             : <Empty>No home follow-ups have been assigned yet.</Empty>}
         </Panel>
         {review ? <div className="stack">
-          <Panel title={review.patient_name} description={review.anm_name + ' · ' + review.village} action={<Badge value={review.status} />}>
+          <Panel id="home-review-detail" title={review.patient_name} description={review.anm_name + ' · ' + review.village} action={<Badge value={review.status} />}>
             <div className="instructions"><strong>Assigned instructions</strong><p>{review.instructions}</p></div>
             {review.visited_day && <HomeReading visit={review} />}
             {review.status === 'submitted' && <ActionForm key={review.id} label="Send response to ANM" action={async (body) => {
@@ -186,7 +200,12 @@ export function DoctorWorkspace({ state, page, go, commit, version }) {
             }}>
               <Field label="Next action for the ANM"><textarea rows="3" name="response" required maxLength={1600} /></Field>
             </ActionForm>}
-            <button type="button" className="button quiet" onClick={() => openFromReview()}>Open patient record</button>
+            <div className="inline-actions">
+              <button type="button" className="button quiet" onClick={() => openFromReview()}>Open patient record</button>
+              {review.status === 'due' && <button type="button" className="button quiet" onClick={() => commit(
+                () => api('/followups/' + review.id + '/cancel', 'POST'), 'Scheduled home visit cancelled.',
+              )}>Cancel scheduled visit</button>}
+            </div>
           </Panel>
           {review.visited_day && <Panel title="Brief for this patient"><RecordBrief key={review.id} patientId={review.patient_id} openSource={openFromReview} /></Panel>}
         </div> : <Panel title="Visit review"><Empty>Select a home visit to see the latest observations.</Empty></Panel>}
@@ -211,7 +230,10 @@ export function DoctorWorkspace({ state, page, go, commit, version }) {
             {appointment.status === 'booked' ? <>
               <button className="button primary" onClick={() => update(appointment, 'checked-in')}>Check in patient</button>
               <button className="button quiet" onClick={() => update(appointment, 'no-show')}>Mark did not attend</button>
-            </> : <button className="button primary" onClick={() => update(appointment, 'in-progress')}>Start consultation</button>}
+            </> : <>
+              <button className="button primary" onClick={() => update(appointment, 'in-progress')}>Start consultation</button>
+              <button className="button quiet" onClick={() => update(appointment, 'cancelled')}>Cancel visit</button>
+            </>}
           </div></Panel>}
       </div>
       {casePanel}
@@ -231,10 +253,11 @@ export function LabWorkspace({ state, page, commit }) {
       <Panel title={published ? 'Published tests' : 'Pending test orders'} description={rows.length + (rows.length === 1 ? ' test' : ' tests')}>
         <div className="row-list">{rows.map((item) => <DataRow key={item.id} title={item.test}
           detail={item.patient_name + ' · ' + item.patient_id} icon={FlaskConical}
-          right={<Badge value={published ? 'published' : 'pending'} />} selected={item.id === selected} onClick={() => select(item.id)} />)}</div>
+          right={<Badge value={published ? 'published' : 'pending'} />} selected={item.id === selected}
+          onClick={() => { select(item.id); showMobileDetail('lab-result-detail'); }} />)}</div>
         {!rows.length && <Empty>{published ? 'No results have been published.' : 'No test orders are pending.'}</Empty>}
       </Panel>
-      {order ? <Panel title={order.test} description={order.patient_name + ' · ' + order.patient_id} action={<FlaskConical size={20} aria-hidden />}>
+      {order ? <Panel id="lab-result-detail" title={order.test} description={order.patient_name + ' · ' + order.patient_id} action={<FlaskConical size={20} aria-hidden />}>
         {order.reason && <div className="instructions"><strong>Order note</strong><p>{order.reason}</p></div>}
         {published ? <Results results={[order]} /> : <ActionForm key={order.id} label="Publish result" action={async (body) => {
           await api('/lab-orders/' + order.id + '/result', 'POST', body);
@@ -243,7 +266,7 @@ export function LabWorkspace({ state, page, commit }) {
         }}>
           <div className="form-grid">
             <Field label={'Result (' + testUnits[order.test] + ')'}><input type="number" name="value" step="any" min="0" max="10000" inputMode="decimal" required /></Field>
-            <Field label="Result date"><input type="date" name="day" defaultValue={day} max={day} required /></Field>
+            <Field label="Result date"><input type="date" name="day" defaultValue={day} min={clinicDay(order.ordered_at)} max={day} required /></Field>
           </div>
           <Field label="Comments (optional)"><textarea name="note" maxLength={1200} rows="3" /></Field>
         </ActionForm>}

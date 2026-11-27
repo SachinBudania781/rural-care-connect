@@ -11,9 +11,11 @@ export const testTypes = {
 };
 
 export const clinicTimes = ['09:00', '09:20', '09:40', '10:00', '10:20', '10:40', '11:00', '11:20', '11:40', '12:00', '14:00', '14:20', '14:40', '15:00'];
-export const today = () => new Intl.DateTimeFormat('en-CA', {
+const clinicCalendar = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
-}).format(new Date());
+});
+export const clinicDay = (time) => clinicCalendar.format(new Date(time));
+export const today = () => clinicDay(Date.now());
 export const currentClinicTime = () => new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit',
 }).format(new Date());
@@ -51,6 +53,12 @@ export function createStore(path, seedSampleData) {
     CREATE TABLE IF NOT EXISTS family_access (
       patient_id TEXT NOT NULL REFERENCES patient(id), account_id TEXT NOT NULL REFERENCES account(id),
       PRIMARY KEY (patient_id, account_id)
+    );
+    CREATE TABLE IF NOT EXISTS account_setup (
+      token_hash TEXT PRIMARY KEY, patient_id TEXT NOT NULL REFERENCES patient(id),
+      account_role TEXT NOT NULL CHECK (account_role IN ('patient', 'family')),
+      issued_by TEXT NOT NULL REFERENCES account(id), expires_at INTEGER NOT NULL,
+      UNIQUE (patient_id, account_role)
     );
     CREATE TABLE IF NOT EXISTS appointment (
       id TEXT PRIMARY KEY, patient_id TEXT NOT NULL REFERENCES patient(id), facility_id TEXT NOT NULL REFERENCES facility(id),

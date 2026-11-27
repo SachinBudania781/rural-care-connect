@@ -35,13 +35,15 @@ export async function api(path, method = 'GET', body) {
 }
 
 const calendar = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+const clinicCalendar = new Intl.DateTimeFormat('en-CA', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Kolkata' });
 export const displayDate = (value) => value ? calendar.format(new Date(value.length === 10 ? value + 'T00:00:00+05:30' : value)) : '—';
+export const clinicDay = (value) => clinicCalendar.format(new Date(value));
 export const initials = (name) => name.split(' ').filter(Boolean).slice(0, 2).map((word) => word[0]).join('');
 export const bookingLabels = { anm: 'Booked by ANM', patient: 'Self-booked', family: 'Booked by family', doctor: 'Booked by clinic' };
-export const visitWindow = (visit) => visit.visit_window === 'any-time' ? 'Any time' : visit.visit_window === 'morning' ? 'Morning' : 'Afternoon';
+export const visitWindow = (visit) => ({ morning: 'Morning', afternoon: 'Afternoon' })[visit.visit_window] ?? 'Any time';
 const statusLabels = {
   booked: 'Booked', 'checked-in': 'Checked in', 'in-progress': 'In consultation', completed: 'Completed',
-  cancelled: 'Cancelled', 'no-show': 'Did not attend', due: 'Due', submitted: 'Awaiting review',
+  cancelled: 'Cancelled', 'no-show': 'Did not attend', due: 'Due', overdue: 'Overdue', scheduled: 'Scheduled', submitted: 'Awaiting review',
   reviewed: 'Clinician replied', pending: 'Pending', published: 'Published',
 };
 export const activeBooking = (row) => ['booked', 'checked-in', 'in-progress'].includes(row.status);
@@ -51,13 +53,15 @@ export function useRemote(loader, dependencies) {
   useEffect(() => {
     let active = true;
     let timer;
+    let loadId = 0;
     async function load(initial) {
+      const id = ++loadId;
       if (initial) setState({ value: null, error: '', loading: true });
       try {
         const value = await loader();
-        if (active) setState({ value, error: '', loading: false });
+        if (active && id === loadId) setState({ value, error: '', loading: false });
       } catch (error) {
-        if (active) setState((previous) => ({ ...previous, error: error.message, loading: false }));
+        if (active && id === loadId) setState((previous) => ({ ...previous, error: error.message, loading: false }));
       }
     }
     load(true);
@@ -71,13 +75,18 @@ export function Brand() {
   return <a className="brand" href="/"><span className="brand-mark"><Activity size={23} aria-hidden /></span><span>Rural Care Connect</span></a>;
 }
 
-export function Panel({ title, description, action, children, className = '' }) {
-  return <section className={`panel ${className}`}>
+export function Panel({ id, title, description, action, children, className = '' }) {
+  return <section id={id} className={`panel ${className}`}>
     {title && <div className="panel-heading">
       <div><h2>{title}</h2>{description && <p>{description}</p>}</div>{action}
     </div>}
     {children}
   </section>;
+}
+
+export function showMobileDetail(id) {
+  if (!window.matchMedia('(max-width: 620px)').matches) return;
+  requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }));
 }
 
 export function PageHeading({ title, description, action }) {
@@ -144,7 +153,12 @@ export function BookingForm({ patient, facilities, day, assisted, onBooked }) {
     return api('/slots?' + search);
   }, [patient.id, facilityId, chosenDay, entry, revision]);
   return <ActionForm label={walkIn ? 'Add to today’s queue' : 'Book appointment'} disabled={!walkIn && !options.value?.slots.length} action={async (body, form) => {
-    await api('/appointments', 'POST', { ...body, walkIn, patientId: patient.id, day: chosenDay, facilityId });
+    try {
+      await api('/appointments', 'POST', { ...body, walkIn, patientId: patient.id, day: chosenDay, facilityId });
+    } catch (error) {
+      if (error.status === 409) revise((value) => value + 1);
+      throw error;
+    }
     form.elements.reason.value = '';
     revise((value) => value + 1);
     await onBooked(walkIn ? 'Patient checked in.' : 'Appointment booked.');
@@ -167,7 +181,7 @@ export function BookingForm({ patient, facilities, day, assisted, onBooked }) {
   </ActionForm>;
 }
 
-export function Appointments({ items, onChange, staff = false }) {
+export function Appointments({ items, onChange, day, staff = false }) {
   if (!items.length) return <Empty>No appointments to show.</Empty>;
   return <div className="row-list">{items.map((item) => <div key={item.id} className="data-row appointment-row">
     <span className="small-icon"><CalendarDays size={17} aria-hidden /></span>
@@ -177,8 +191,8 @@ export function Appointments({ items, onChange, staff = false }) {
       {item.queue_position != null && <span>Queue position {item.queue_position}</span>}
     </div>
     <Badge value={item.status} />
-    {onChange && item.status === 'booked' && <div className="inline-actions">
-      {staff && item.is_today && <button className="button small" onClick={() => onChange(item.id, 'checked-in')}>Check in</button>}
+    {onChange && item.status === 'booked' && item.day >= day && <div className="inline-actions">
+      {staff && item.day === day && <button className="button small" onClick={() => onChange(item.id, 'checked-in')}>Check in</button>}
       <button className="button quiet small" onClick={() => onChange(item.id, 'cancelled')}>Cancel</button>
     </div>}
   </div>)}</div>;

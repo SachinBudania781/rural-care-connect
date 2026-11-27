@@ -26,6 +26,8 @@ Use distinct passwords for `patient`, `family`, `doctor`, `anm`, and `lab`. Fami
 
 Open [the local app](http://127.0.0.1:8787). For development, run `npm run dev:api` and `npm run dev` in separate terminals.
 
+Run `npx playwright install chromium` once, then `npm run test:browser` to check the workflow at laptop and phone sizes. This uses a fresh in-memory database and does not call external services.
+
 ## Demo walkthrough
 
 1. Open **ANM → Appointments**. Choose Shanti Devi and either book a future slot or check her in as a walk-in for the same-day demo.
@@ -33,6 +35,8 @@ Open [the local app](http://127.0.0.1:8787). For development, run `npm run dev:a
 3. Switch to **Lab → Worklist**, choose Shanti's test, and publish a fictional result. Check the **Patient → Records** trend or the doctor's history. The family workspace can book and see logistics, while clinical records stay in the patient workspace.
 4. Return to **ANM → Home visits** and submit Shanti's observations. In **Doctor → Home reviews**, ask what has changed, open one of the dated source records, and send the ANM a next action.
 5. Return to **ANM → Home visits** to acknowledge and complete the task.
+
+An ANM can issue a one-time setup code after registering a patient. A signed-in patient can issue a separate family invitation or grant booking access to an existing family account. Both new account types use **Patient → Set up a patient or family account** to set their own password.
 
 Use **Sign out** before switching accounts in one browser. Use separate browser profiles to keep multiple accounts open at the same time.
 

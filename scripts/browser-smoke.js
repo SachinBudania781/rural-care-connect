@@ -1,0 +1,198 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { chromium } from 'playwright';
+import { createApp } from '../server/app.js';
+import { answerFromRecords } from '../server/brief.js';
+import { setPassword } from '../server/passwords.js';
+
+const fixturePassword = 'Browser-fixture-password-83';
+const layouts = [
+  { name: 'laptop', viewport: { width: 1440, height: 900 }, isMobile: false },
+  { name: 'mobile', viewport: { width: 360, height: 800 }, isMobile: true },
+];
+const button = (page, name) => page.getByRole('button', { name, exact: typeof name === 'string' });
+const label = (page, name) => page.getByLabel(name, { exact: true });
+const visibleText = (page, value) => page.getByText(value, { exact: typeof value === 'string' }).waitFor();
+
+async function runJourney(browser, layout) {
+  const { app, db, store } = createApp({
+    databasePath: ':memory:', seedSampleData: true, brief: (input) => answerFromRecords(input, async () => null),
+  });
+  try {
+    for (const account of ['anm', 'doctor', 'lab', 'patient', 'family']) await setPassword(store, account, fixturePassword);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const contexts = [];
+  const errors = [];
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const date = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+
+  async function entry(role) {
+    const context = await browser.newContext({
+      viewport: layout.viewport, isMobile: layout.isMobile, hasTouch: layout.isMobile, reducedMotion: 'reduce',
+    });
+    contexts.push(context);
+    const page = await context.newPage();
+    page.setDefaultTimeout(12_000);
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto(base);
+    if (layout.isMobile) await button(page, 'Get started').click();
+    await button(page, role).click();
+    return page;
+  }
+
+  async function signIn(page, account) {
+    await page.locator('#account-id').fill(account);
+    await label(page, 'Password').fill(fixturePassword);
+    await button(page, 'Sign in').click();
+    await page.locator('.workspace').waitFor();
+  }
+
+  async function role(portal, account = portal.toLowerCase()) {
+    const page = await entry(portal);
+    await signIn(page, account);
+    return page;
+  }
+
+  async function fits(page) {
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+  }
+
+  try {
+    const anm = await role('ANM');
+    await button(anm, 'Patients').click();
+    await label(anm, 'Full name').fill('Leela Sharma');
+    await label(anm, 'Age').fill('60');
+    await button(anm, 'Register and open booking').click();
+    await visibleText(anm, 'Patient registered.');
+    await button(anm, 'Create patient setup code').click();
+    const code = await label(anm, 'Setup code').innerText();
+
+    const newPatient = await entry('Patient');
+    await button(newPatient, 'Set up a patient or family account').click();
+    await label(newPatient, 'Setup code').fill(code);
+    await label(newPatient, 'New password').fill(fixturePassword);
+    await label(newPatient, 'Confirm new password').fill(fixturePassword);
+    await button(newPatient, 'Set password').click();
+    await visibleText(newPatient, /Save it for your next sign-in/);
+    const account = await newPatient.locator('#account-id').inputValue();
+    assert.match(account, /^rc-/);
+    await signIn(newPatient, account);
+    await newPatient.getByRole('heading', { name: 'Hello, Leela', exact: true }).waitFor();
+    await button(newPatient, 'Family access').click();
+    await label(newPatient, 'Family account ID').fill('family');
+    await button(newPatient, 'Grant booking access').click();
+    await visibleText(newPatient, 'Booking access granted.');
+
+    const family = await role('Patient', 'family');
+    await button(family, 'Appointments').click();
+    const familyPicker = label(family, 'Booking for');
+    await familyPicker.waitFor();
+    const members = await familyPicker.locator('option').allTextContents();
+    assert.ok(members.some((member) => member.includes('Shanti Devi')));
+    assert.ok(members.some((member) => member.includes('Leela Sharma')));
+    await familyPicker.selectOption(account.toUpperCase());
+    await label(family, 'Date').fill(date);
+    await label(family, 'Available time').selectOption('09:20');
+    await label(family, 'Reason for the visit').fill('Routine follow-up');
+    await button(family, 'Book appointment').click();
+    await visibleText(family, 'Appointment booked.');
+    await family.getByText(/Booked by family/).waitFor();
+    await familyPicker.selectOption('RC-1001');
+    await visibleText(family, 'No appointments to show.');
+    await newPatient.reload();
+    await newPatient.getByText('Kalyanpur PHC', { exact: true }).waitFor();
+    await button(newPatient, 'Appointments').click();
+    await newPatient.getByText(/Booked by family/).waitFor();
+
+    await label(anm, 'Patient').selectOption('RC-1001');
+    await label(anm, 'Visit type').selectOption('walk-in');
+    await label(anm, 'Reason for the visit').fill('Diabetes follow-up');
+    await button(anm, 'Add to today’s queue').click();
+    await visibleText(anm, 'Patient checked in.');
+    const patient = await role('Patient');
+    await visibleText(patient, 'Queue position 1');
+
+    const doctor = await role('Doctor');
+    await button(doctor, /Shanti Devi.*Diabetes follow-up/).click();
+    await button(doctor, 'Start consultation').click();
+    await visibleText(doctor, 'Queue updated.');
+    await button(doctor, 'Visit note').click();
+    await label(doctor, 'Symptoms and observations').fill('Reports less fatigue since previous visit.');
+    await label(doctor, 'Next steps').fill('Review the new lab result and book follow-up.');
+    await button(doctor, 'Save note and complete appointment').click();
+    await visibleText(doctor, 'Clinic note saved.');
+    await button(doctor, 'Order test').click();
+    await label(doctor, 'Test').selectOption('HbA1c');
+    await button(doctor, 'Send lab order').click();
+    await visibleText(doctor, 'Test order added to the lab worklist.');
+    await doctor.locator('.lab-order-status').getByText('HbA1c', { exact: true }).waitFor();
+    await button(doctor, 'Home follow-up').click();
+    await label(doctor, 'Priority').selectOption('priority');
+    await label(doctor, 'Visit instructions').fill('Record the home glucose measurement and patient observations.');
+    await button(doctor, 'Assign home visit').click();
+    await visibleText(doctor, 'Home visit assigned.');
+
+    const lab = await role('Lab');
+    await button(lab, /HbA1c.*Shanti Devi/).click();
+    await label(lab, 'Result (%)').fill('7.1');
+    await button(lab, 'Publish result').click();
+    await visibleText(lab, 'Result published to the patient record.');
+    await button(lab, 'Published').click();
+    await button(lab, /HbA1c.*Shanti Devi.*Published/).first().click();
+    await lab.getByText('7.1 %', { exact: true }).waitFor();
+
+    await anm.reload();
+    await button(anm, /Shanti Devi.*Priority.*Due/).click();
+    await label(anm, 'Observations').fill('The patient shared their home monitoring log.');
+    await label(anm, 'Glucose (mg/dL)').fill('131');
+    await label(anm, 'Glucose reading type').selectOption('Fasting');
+    await button(anm, 'Send to clinician').click();
+    await visibleText(anm, 'Home visit sent for review.');
+
+    await doctor.reload();
+    await button(doctor, 'Home reviews').click();
+    await button(doctor, /Shanti Devi.*Awaiting review/).click();
+    await button(doctor, 'Ask the record').click();
+    const homeSource = doctor.locator('.source-list .record').filter({ hasText: '131 mg/dL' });
+    await homeSource.locator('summary').click();
+    await homeSource.getByRole('button', { name: 'Open original record' }).click();
+    await doctor.locator('details[open]').getByText('131 mg/dL', { exact: true }).waitFor();
+    await button(doctor, 'Home reviews').click();
+    const next = 'Confirm when Shanti can come to the clinic.';
+    await label(doctor, 'Next action for the ANM').fill(next);
+    await button(doctor, 'Send response to ANM').click();
+    await visibleText(doctor, 'Response sent to the ANM.');
+
+    await anm.reload();
+    await button(anm, /Shanti Devi.*Clinician replied/).click();
+    await visibleText(anm, next);
+    await button(anm, 'Acknowledge and complete').click();
+    await visibleText(anm, 'Clinician response acknowledged and visit completed.');
+
+    await patient.reload();
+    await button(patient, 'Records').click();
+    await patient.getByRole('img', { name: /HbA1c.*over time/ }).waitFor();
+    await patient.getByText('7.1 %', { exact: true }).waitFor();
+    for (const currentPage of [anm, doctor, lab, patient, family, newPatient]) await fits(currentPage);
+    assert.deepEqual(errors, []);
+    console.log('Passed the full patient, family, ANM, doctor and lab journey on ' + layout.name + '.');
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+    const closed = once(server, 'close');
+    server.close();
+    await closed;
+    db.close();
+  }
+}
+
+const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined, timeout: 30_000 });
+try {
+  for (const layout of layouts) await runJourney(browser, layout);
+} finally {
+  await browser.close();
+}
