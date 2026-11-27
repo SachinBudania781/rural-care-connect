@@ -20,7 +20,7 @@ export const currentClinicTime = () => new Intl.DateTimeFormat('en-GB', {
 export const stamp = () => new Date().toISOString();
 export const newId = () => randomUUID();
 
-export function createStore(path, demoMode) {
+export function createStore(path, seedSampleData) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec(`
@@ -36,6 +36,12 @@ export function createStore(path, demoMode) {
     );
     CREATE TABLE IF NOT EXISTS session (
       token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES account(id), expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS credential (
+      account_id TEXT PRIMARY KEY REFERENCES account(id), salt TEXT NOT NULL, hash TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS login_attempt (
+      attempt_key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, expires_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS patient (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, age INTEGER NOT NULL, village TEXT NOT NULL,
@@ -98,7 +104,7 @@ export function createStore(path, demoMode) {
     }
   }
   const store = { db, get, all, run, transaction };
-  if (demoMode) transaction(() => seed(store));
+  if (seedSampleData) transaction(() => seed(store));
   return store;
 }
 

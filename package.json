@@ -8,11 +8,12 @@
     "dev:api": "node --watch --env-file-if-exists=.env server/index.js",
     "build": "vite build",
     "start": "node --env-file-if-exists=.env server/index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "account:password": "node --env-file-if-exists=.env server/provision.js"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.950.0",
-    "@fontsource/ibm-plex-sans": "^5.2.0",
+    "@fontsource-variable/inter": "^5.2.0",
     "express": "^5.1.0",
     "lucide-react": "^0.548.0",
     "react": "^18.3.1",

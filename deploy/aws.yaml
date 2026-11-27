@@ -1,0 +1,152 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Rural Care Connect on a single EC2 instance with HTTPS and block storage.
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  PublicSubnetId:
+    Type: AWS::EC2::Subnet::Id
+  InstanceType:
+    Type: String
+    AllowedValues: [t3.micro, t3.small, t3a.micro, t3a.small]
+    Default: t3.small
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  ArtifactBucket:
+    Type: String
+    AllowedPattern: "[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]"
+  ArtifactKey:
+    Type: String
+    AllowedPattern: "[a-zA-Z0-9/_\\.-]+"
+  BedrockRegion:
+    Type: String
+    AllowedPattern: "[a-z0-9-]+"
+  BedrockModelId:
+    Type: String
+    AllowedPattern: "[a-zA-Z0-9.:-]*"
+    Default: ""
+  BedrockModelArn:
+    Type: String
+    AllowedPattern: "[a-zA-Z0-9./:_-]*"
+    Default: ""
+
+Conditions:
+  UseBedrock: !And
+    - !Not [!Equals [!Ref BedrockModelId, ""]]
+    - !Not [!Equals [!Ref BedrockModelArn, ""]]
+
+Resources:
+  WebAddress:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - { Key: Name, Value: !Ref "AWS::StackName" }
+  Firewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Public HTTPS and HTTP certificate validation
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: "0.0.0.0/0" }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: "0.0.0.0/0" }
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+      Policies:
+        - PolicyName: ReadReleaseArchive
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucket}/${ArtifactKey}"
+        - !If
+          - UseBedrock
+          - PolicyName: InvokeSelectedModel
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: bedrock:InvokeModel
+                  Resource: !Ref BedrockModelArn
+          - !Ref AWS::NoValue
+  InstanceAccess:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref Role]
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref InstanceAccess
+      SubnetId: !Ref PublicSubnetId
+      SecurityGroupIds: [!Ref Firewall]
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2
+        InstanceMetadataTags: disabled
+      CreditSpecification:
+        CPUCredits: standard
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeType: gp3, VolumeSize: 16, Encrypted: true, DeleteOnTermination: true }
+      Tags:
+        - { Key: Name, Value: !Ref "AWS::StackName" }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          umask 077
+          mkdir -p /opt/rural-care/release /opt/rural-care/data
+          # The public IP attaches after EC2 starts processing user data.
+          for attempt in $(seq 1 24); do
+            if dnf install -y docker; then break; fi
+            sleep 10
+          done
+          command -v docker
+          command -v aws >/dev/null || dnf install -y awscli-2
+          systemctl enable --now docker
+          cd /opt/rural-care
+          aws s3 cp 's3://${ArtifactBucket}/${ArtifactKey}' release.tar.gz --region '${AWS::Region}' --only-show-errors
+          tar -xzf release.tar.gz -C release
+          rm -f release.tar.gz
+          if [ ! -f data/rural-care.sqlite ] && [ -f release/bootstrap/rural-care.sqlite ]; then
+            install -o 1000 -g 1000 -m 600 release/bootstrap/rural-care.sqlite data/rural-care.sqlite
+          fi
+          rm -f release/bootstrap/rural-care.sqlite
+          chown 1000:1000 data
+          docker network create rural-care
+          docker build -t rural-care-app release
+          docker run -d --restart unless-stopped --network rural-care --name app \
+            -v /opt/rural-care/data:/data:Z \
+            -e SEED_SAMPLE_DATA=true -e COOKIE_SECURE=true -e TRUST_PROXY=1 \
+            -e AWS_REGION='${BedrockRegion}' -e BEDROCK_MODEL_ID='${BedrockModelId}' \
+            -e BEDROCK_DAILY_LIMIT=40 rural-care-app
+          docker run -d --restart unless-stopped --network rural-care --name https \
+            -p 80:80 -p 443:443 \
+            -e APP_HOST='${WebAddress}' \
+            -v /opt/rural-care/release/deploy/Caddyfile.ip:/etc/caddy/Caddyfile:ro,Z \
+            -v rural-care-tls:/data -v rural-care-proxy:/config caddy:2.11-alpine
+  PublicAddress:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt WebAddress.AllocationId
+      InstanceId: !Ref Server
+
+Outputs:
+  Url:
+    Value: !Sub "https://${WebAddress}"
+  InstanceId:
+    Value: !Ref Server

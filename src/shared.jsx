@@ -1,5 +1,6 @@
 import { cloneElement, lazy, Suspense, useEffect, useId, useState } from 'react';
 import { Activity, CalendarDays, ChevronRight, ClipboardList, FileText, FlaskConical, HeartPulse, House, LogOut, Stethoscope, UsersRound } from 'lucide-react';
+import { Aurora } from './Glass3D';
 const TrendChart = lazy(() => import('./TrendChart'));
 
 export const roles = {
@@ -29,7 +30,7 @@ export async function api(path, method = 'GET', body) {
   const response = await fetch('/api' + path, config);
   if (response.status === 204) return null;
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || 'The request could not be completed.');
+  if (!response.ok) throw Object.assign(new Error(result.error || 'The request could not be completed.'), { status: response.status });
   return result;
 }
 
@@ -211,7 +212,9 @@ export function Results({ results }) {
 export function Shell({ user, page, go, logout, children }) {
   const role = roles[user.role];
   const RoleIcon = role.icon;
-  return <div className={`workspace role-${user.role}`}>
+  const color = user.role === 'doctor' ? 'doctor' : user.role === 'anm' || user.role === 'lab' ? 'staff' : 'patient';
+  return <div className={`workspace portal-${color}`}>
+    <Aurora tone={color} />
     <a className="skip-link" href="#main">Skip to main content</a>
     <aside className="sidebar">
       <Brand />
@@ -221,12 +224,12 @@ export function Shell({ user, page, go, logout, children }) {
           <Icon size={18} aria-hidden /><span>{label}</span>
         </button>)}
       </nav>
-      <button className="button quiet switch-desktop" onClick={logout}><LogOut size={17} aria-hidden /> Switch workspace</button>
+      <button className="button quiet switch-desktop" onClick={logout}><LogOut size={17} aria-hidden /> Sign out</button>
     </aside>
     <div className="main-area">
       <header className="topbar">
         <div className="breadcrumb"><RoleIcon size={16} aria-hidden /> {role.name} <span> / </span><strong>{role.pages.find(([id]) => id === page)?.[1]}</strong></div>
-        <div className="top-actions"><span className="demo-label">Demo data</span><button type="button" className="button quiet switch-mobile" onClick={logout} aria-label="Switch workspace"><LogOut size={18} aria-hidden /></button></div>
+        <div className="top-actions"><button type="button" className="button quiet switch-mobile" onClick={logout} aria-label="Sign out"><LogOut size={18} aria-hidden /></button></div>
       </header>
       <main id="main" className="content">{children}</main>
     </div>

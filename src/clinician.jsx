@@ -17,8 +17,7 @@ function RecordBrief({ patientId, openSource }) {
       <Field label="Question about this patient’s record"><textarea name="question" defaultValue={defaultQuestion} required maxLength={380} rows="3" /></Field>
     </ActionForm>
     {answer && <div className="brief-result" aria-live="polite">
-      <div className="result-top"><h3>{answer.mode === 'bedrock' ? 'AI brief' : 'Record search'}</h3>
-        {answer.mode !== 'bedrock' && <span className="muted small-text">AI summary unavailable</span>}</div>
+      <div className="result-top"><h3>{answer.mode === 'bedrock' ? 'AI brief' : 'Record search'}</h3></div>
       {answer.claims.length > 0 && <ul className="brief-claims">{answer.claims.map((claim, index) => <li key={index}>
         {claim.text}<div className="source-links">{[...new Set(claim.sourceIds)].map((id) => {
           const source = answer.sources.find((item) => item.id === id);

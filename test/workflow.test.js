@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createApp } from '../server/app.js';
 import { today } from '../server/store.js';
+import { setPassword } from '../server/passwords.js';
+
+const testPassword = 'Test-fixture-password-42';
 
 async function fixture(t) {
-  const { app, db } = createApp({ databasePath: ':memory:' });
+  const { app, db, store } = createApp({ databasePath: ':memory:', seedSampleData: true });
+  for (const id of ['anm', 'doctor', 'lab', 'patient', 'family']) await setPassword(store, id, testPassword);
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
@@ -25,8 +29,10 @@ async function fixture(t) {
       return payload;
     };
   }
-  return { actor, db };
+  return { actor, db, store };
 }
+
+const login = (actor, account) => actor('/session', 'POST', { account, password: testPassword, portal: account === 'family' ? 'patient' : account });
 
 const futureDay = () => new Date(Date.now() + 86_400_000 * 2).toISOString().slice(0, 10);
 
@@ -37,10 +43,10 @@ test('ANM booking, OPD note, lab result, home review and cited history use one r
   const lab = actor();
   const patient = actor();
   await Promise.all([
-    anm('/session/demo', 'POST', { account: 'anm' }),
-    doctor('/session/demo', 'POST', { account: 'doctor' }),
-    lab('/session/demo', 'POST', { account: 'lab' }),
-    patient('/session/demo', 'POST', { account: 'patient' }),
+    login(anm, 'anm'),
+    login(doctor, 'doctor'),
+    login(lab, 'lab'),
+    login(patient, 'patient'),
   ]);
   const booking = await anm('/appointments', 'POST', {
     patientId: 'RC-1001', facilityId: 'kalyanpur-phc', reason: 'Routine follow-up', walkIn: true,
@@ -100,11 +106,11 @@ test('family delegation and staff scopes hold at the API and slot conflicts are 
   const lab = actor();
   await family('/workspace', 'GET', undefined, 401);
   await Promise.all([
-    family('/session/demo', 'POST', { account: 'family' }),
-    patient('/session/demo', 'POST', { account: 'patient' }),
-    doctor('/session/demo', 'POST', { account: 'doctor' }),
-    anm('/session/demo', 'POST', { account: 'anm' }),
-    lab('/session/demo', 'POST', { account: 'lab' }),
+    login(family, 'family'),
+    login(patient, 'patient'),
+    login(doctor, 'doctor'),
+    login(anm, 'anm'),
+    login(lab, 'lab'),
   ]);
   await family('/patients/RC-1001', 'GET', undefined, 403);
   await lab('/patients/RC-1001', 'GET', undefined, 404);
@@ -125,4 +131,23 @@ test('family delegation and staff scopes hold at the API and slot conflicts are 
   await family('/appointments', 'POST', { ...booking, time: '11:00' }, 404);
   await patient('/patients/RC-1001/family', 'PUT', { account: 'family' }, 204);
   assert.equal((await family('/workspace')).patients[0].id, 'RC-1001');
+});
+
+test('password sign-in verifies portal, rejects previous shortcuts, and revokes sessions after reset', async (t) => {
+  const { actor, store } = await fixture(t);
+  const guest = actor();
+  const doctor = actor();
+  await guest('/session/demo', 'POST', { account: 'doctor' }, 401);
+  await guest('/session', 'POST', { account: 'doctor', password: 'wrong-password', portal: 'doctor' }, 401);
+  await guest('/session', 'POST', { account: 'doctor', password: testPassword, portal: 'lab' }, 401);
+  assert.equal((await guest('/session')).user, null);
+  await login(doctor, 'doctor');
+  assert.equal((await doctor('/workspace')).user.role, 'doctor');
+  const updated = 'Replacement-fixture-pass-98';
+  await setPassword(store, 'doctor', updated);
+  await doctor('/workspace', 'GET', undefined, 401);
+  await guest('/session', 'POST', { account: 'doctor', password: testPassword, portal: 'doctor' }, 401);
+  await guest('/session', 'POST', { account: 'doctor', password: updated, portal: 'doctor' });
+  await guest('/session', 'DELETE', undefined, 204);
+  await guest('/workspace', 'GET', undefined, 401);
 });

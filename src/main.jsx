@@ -1,48 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CheckCircle2, ChevronRight, LogIn } from 'lucide-react';
-import '@fontsource/ibm-plex-sans/latin-400.css';
-import '@fontsource/ibm-plex-sans/latin-500.css';
-import '@fontsource/ibm-plex-sans/latin-600.css';
-import '@fontsource/ibm-plex-sans/latin-700.css';
-import { api, Brand, ErrorMessage, Hint, roles, Shell } from './shared';
+import { CheckCircle2 } from 'lucide-react';
+import '@fontsource-variable/inter';
+import { api, ErrorMessage, Hint, roles, Shell } from './shared';
 import { AnmWorkspace, PatientWorkspace } from './people';
 import { DoctorWorkspace, LabWorkspace } from './clinician';
+import Login from './Login';
 import './styles.css';
 
-const mainRoles = ['patient', 'doctor', 'anm', 'lab'];
 const currentPortal = () => window.location.pathname.split('/')[1];
 
-function Entry({ enter, busy, error, demoMode }) {
-  const selectedRole = roles[currentPortal()];
-  return <main className="entry">
-    <header className="entry-header"><Brand /><span className="entry-demo">Campus to Cloud · Demo</span></header>
-    <div className="entry-content">
-      <div className="entry-intro">
-        <h1>{selectedRole ? selectedRole.name + ' workspace' : 'Primary care, from clinic to home'}</h1>
-        <p>{selectedRole ? selectedRole.summary : 'Appointments, test results and home follow-ups in one shared record.'}</p>
-      </div>
-      <ErrorMessage>{error}</ErrorMessage>
-      {!demoMode && <p className="entry-notice">Demo access is disabled.</p>}
-      <div className="entry-grid" aria-label="Open a workspace">
-        {mainRoles.map((id) => {
-          const RoleIcon = roles[id].icon;
-          return <button key={id} type="button" className="portal-card" disabled={busy || !demoMode} onClick={() => enter(id)}>
-            <span className="entry-icon"><RoleIcon size={22} aria-hidden /></span>
-            <span className="portal-card-text"><strong>{roles[id].name}</strong><span>{roles[id].summary}</span></span>
-            <ChevronRight size={19} aria-hidden />
-          </button>;
-        })}
-      </div>
-      <div className="entry-bottom">
-        <button type="button" className="button entry-family" disabled={busy || !demoMode} onClick={() => enter('family')}><LogIn size={16} aria-hidden /> Open as family member</button>
-        <span>All patient records in this demo are fictional.</span>
-      </div>
-    </div>
-  </main>;
-}
-
-function Workspace({ user, leave }) {
+function Workspace({ user, leave, signOutError }) {
   const [page, setPage] = useState(roles[user.role].pages[0][0]);
   const [state, setState] = useState(null);
   const [version, setVersion] = useState(0);
@@ -52,7 +20,7 @@ function Workspace({ user, leave }) {
     const next = await api('/workspace');
     if (next.user.id !== user.id) {
       setState(null);
-      throw new Error('This browser is now signed into a different workspace. Switch workspace to continue.');
+      throw new Error('This browser is signed into a different account. Sign in again to continue.');
     }
     setState(next);
     setLoadError('');
@@ -87,7 +55,7 @@ function Workspace({ user, leave }) {
   }
   const View = { patient: PatientWorkspace, family: PatientWorkspace, doctor: DoctorWorkspace, anm: AnmWorkspace, lab: LabWorkspace }[user.role];
   return <Shell user={user} page={page} go={go} logout={leave}>
-    <ErrorMessage>{loadError}</ErrorMessage>
+    <ErrorMessage>{loadError || signOutError}</ErrorMessage>
     {state ? <View state={state} page={page} go={go} commit={commit} version={version} /> : !loadError && <Hint>Loading workspace…</Hint>}
     {notice && <div className={`toast toast-${notice.type}`} role={notice.type === 'error' ? 'alert' : 'status'}>
       {notice.type === 'success' && <CheckCircle2 size={19} aria-hidden />}<span>{notice.message}</span>
@@ -98,42 +66,35 @@ function Workspace({ user, leave }) {
 
 function App() {
   const [user, setUser] = useState(null);
-  const [demoMode, setDemoMode] = useState(true);
   const [booting, setBooting] = useState(true);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
     api('/session').then((result) => {
-      setDemoMode(result.demoMode);
-      if (result.user?.role === currentPortal()) setUser(result.user);
+      if (result.user && (!currentPortal() || result.user.role === currentPortal())) setUser(result.user);
     }).catch((err) => setError(err.message)).finally(() => setBooting(false));
   }, []);
-  async function enter(account) {
-    setBusy(true);
+  async function enter(credentials) {
     setError('');
-    try {
-      const result = await api('/session/demo', 'POST', { account });
-      window.history.replaceState(null, '', '/' + result.user.role);
-      setUser(result.user);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
+    const result = await api('/session', 'POST', credentials);
+    window.history.replaceState(null, '', '/' + result.user.role);
+    document.title = 'Rural Care Connect · ' + roles[result.user.role].name;
+    setUser(result.user);
   }
   async function leave() {
     try {
       await api('/session', 'DELETE');
-    } catch {
-      // The server may have already expired the session.
-    } finally {
-      window.history.replaceState(null, '', '/');
-      setUser(null);
+    } catch (error) {
+      if (error.status !== 401) {
+        setError(error.message);
+        return;
+      }
     }
+    setError('');
+    setUser(null);
   }
   if (booting) return <main className="loading">Loading Rural Care Connect…</main>;
-  return user ? <Workspace key={user.id} user={user} leave={leave} />
-    : <Entry enter={enter} busy={busy} error={error} demoMode={demoMode} />;
+  return user ? <Workspace key={user.id} user={user} leave={leave} signOutError={error} />
+    : <Login initialPortal={currentPortal()} signIn={enter} startupError={error} />;
 }
 
 createRoot(document.getElementById('root')).render(<App />);

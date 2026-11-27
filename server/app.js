@@ -4,10 +4,13 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { clinicTimes, createStore, currentClinicTime, newId, stamp, testTypes, today } from './store.js';
 import { answerFromRecords } from './brief.js';
+import { checkPassword, normalizeAccount } from './passwords.js';
 
 const cookieName = 'rural_care_session';
 const sessionTime = 8 * 60 * 60 * 1000;
-const sessionHash = (token) => createHash('sha256').update(token).digest('hex');
+const hash = (text) => createHash('sha256').update(text).digest('hex');
+const sessionHash = (token) => hash('password-session:' + token);
+const loginWindow = 15 * 60 * 1000;
 
 function requireValue(condition, message, status = 400) {
   if (condition) return;
@@ -40,14 +43,17 @@ function allow(user, ...roles) {
 
 export function createApp({
   databasePath = './data/rural-care.sqlite',
-  demoMode = true,
+  seedSampleData = false,
   secureCookie = false,
+  trustProxy = false,
   staticDir = 'dist',
   brief = answerFromRecords,
 } = {}) {
-  const { db, get, all, run, transaction } = createStore(databasePath, demoMode);
+  const store = createStore(databasePath, seedSampleData);
+  const { db, get, all, run, transaction } = store;
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', trustProxy);
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     requireValue(['GET', 'HEAD'].includes(req.method) || req.get('sec-fetch-site') !== 'cross-site', 'Cross-site request blocked.', 403);
@@ -111,25 +117,46 @@ export function createApp({
     const token = tokenFrom(req);
     const user = token && get(`${accountInfo} JOIN session s ON a.id = s.account_id
       WHERE s.token_hash = ? AND s.expires_at > ?`, sessionHash(token), Date.now());
-    res.json({ user: user || null, demoMode });
+    res.json({ user: user || null });
   });
 
-  app.post('/api/session/demo', (req, res) => {
-    requireValue(demoMode, 'Demo access is disabled.', 404);
-    const id = text(req.body?.account, 'a demo account', 40);
-    const user = get(`${accountInfo} WHERE a.id = ?`, id);
-    requireValue(user, 'Demo account not found.', 404);
+  app.post('/api/session', async (req, res) => {
+    const id = normalizeAccount(req.body?.account);
+    const { password, portal } = req.body ?? {};
+    const role = portal === 'patient' ? ['patient', 'family'] : [portal];
+    requireValue(['patient', 'doctor', 'anm', 'lab'].includes(portal) && /^[a-z0-9-]{1,60}$/.test(id)
+      && typeof password === 'string' && password.length > 0 && password.length <= 128, 'Enter your account ID and password.');
+    const now = Date.now();
+    const ipKey = hash('ip:' + req.ip);
+    const accountKey = hash('account:' + req.ip + ':' + id);
+    transaction(() => {
+      run('DELETE FROM login_attempt WHERE expires_at <= ?', now);
+      for (const [key, max] of [[ipKey, 30], [accountKey, 8]]) {
+        const existing = get('SELECT attempts FROM login_attempt WHERE attempt_key = ?', key);
+        requireValue(!existing || existing.attempts < max, 'Too many sign-in attempts. Wait 15 minutes and try again.', 429);
+        run(`INSERT INTO login_attempt VALUES (?, 1, ?)
+          ON CONFLICT(attempt_key) DO UPDATE SET attempts = attempts + 1`, key, now + loginWindow);
+      }
+    });
+    const credential = get('SELECT salt, hash FROM credential WHERE account_id = ?', id);
+    const verified = await checkPassword(password, credential);
+    const user = verified ? get(`${accountInfo} WHERE a.id = ?`, id) : null;
+    requireValue(user && role.includes(user.role), 'That account ID and password do not match this workspace.', 401);
+    const currentCredential = get('SELECT hash FROM credential WHERE account_id = ?', id);
+    requireValue(currentCredential?.hash === credential.hash, 'That account ID and password do not match this workspace.', 401);
     const token = randomBytes(32).toString('hex');
     const previous = tokenFrom(req);
     transaction(() => {
       run('DELETE FROM session WHERE expires_at < ?', Date.now());
       if (previous) run('DELETE FROM session WHERE token_hash = ?', sessionHash(previous));
       run('INSERT INTO session VALUES (?, ?, ?)', sessionHash(token), id, Date.now() + sessionTime);
+      run('DELETE FROM login_attempt WHERE attempt_key = ?', accountKey);
+      run('UPDATE login_attempt SET attempts = attempts - 1 WHERE attempt_key = ?', ipKey);
     });
     res.cookie(cookieName, token, { ...cookieOptions, maxAge: sessionTime }).json({ user });
   });
 
-  app.get('/api/health', (_req, res) => res.json({ ok: true, demoMode, bedrockConfigured: Boolean(process.env.BEDROCK_MODEL_ID) }));
+  app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
   app.use('/api', (req, _res, next) => {
     const token = tokenFrom(req);
@@ -446,5 +473,5 @@ export function createApp({
     if (status === 500) console.error(error);
     return res.status(status).json({ error: status === 500 ? 'Unable to complete the request.' : error.message });
   });
-  return { app, db };
+  return { app, db, store };
 }
