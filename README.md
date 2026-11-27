@@ -38,6 +38,8 @@ Use **Sign out** before switching accounts in one browser. Use separate browser 
 
 ## Deploy on AWS
 
+See the [AWS build summary](AWS-BUILD-SUMMARY.md) for the services and what each one does.
+
 The demo runs on one Linux EC2 instance with Docker Engine and Compose v2. The instance serves HTTPS through Caddy. SQLite and the proxy's certificates persist in named Docker volumes on the instance's EBS disk.
 
 For a new account without a hostname, `deploy/aws.yaml` provisions the EC2 instance and a stable IPv4 address. It expects a private S3 release archive containing a checkout and, optionally, an initialized `bootstrap/rural-care.sqlite`. Include the database only after setting unique passwords for the accounts. The archive must never contain plaintext passwords.
