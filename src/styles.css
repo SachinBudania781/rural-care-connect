@@ -18,7 +18,7 @@ body { margin: 0; font-size: 16px; line-height: 1.5; }
 button, input, textarea, select { font: inherit; color: inherit; }
 a { color: var(--accent-dark); }
 button { cursor: pointer; }
-button:disabled { cursor: wait; opacity: .65; }
+button:disabled { cursor: not-allowed; opacity: .65; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
   outline: 3px solid #70acba; outline-offset: 3px;
 }
@@ -68,8 +68,8 @@ p, dd { overflow-wrap: anywhere; }
 .workspace { min-height: 100dvh; background: radial-gradient(ellipse at 95% 2%, #dcecf2a0, transparent 42%), #f1f6f8; }
 .role-doctor { --accent: #286ca0; --accent-dark: #1d537e; --accent-soft: #e8f1f9; }
 .role-lab { --accent: #347485; --accent-dark: #245967; --accent-soft: #e8f2f5; }
-.skip-link { position: fixed; z-index: 100; left: 15px; top: -100px; background: #fff; padding: 10px 16px; border-radius: 10px; }
-.skip-link:focus { top: 12px; }
+.skip-link { position: fixed; z-index: 100; left: 15px; top: 12px; clip-path: inset(50%); background: #fff; padding: 10px 16px; border-radius: 10px; }
+.skip-link:focus { clip-path: none; }
 .sidebar {
   position: fixed; z-index: 15; inset: 16px auto 16px 16px; width: 244px;
   background: #ffffffa8; border: 1px solid #fff; border-radius: 24px; padding: 22px 14px 14px;
@@ -224,6 +224,7 @@ button.data-row:hover, .data-row.selected { background: var(--accent-soft); bord
   .page-heading p { font-size: 14px; }
   .breadcrumb { gap: 5px; }
   .breadcrumb > svg { display: none; }
+  .appointment-row > .inline-actions { flex-basis: 100%; justify-content: flex-end; }
 }
 @media (max-width: 360px) {
   .form-grid { grid-template-columns: minmax(0, 1fr); }

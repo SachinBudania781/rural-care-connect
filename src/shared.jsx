@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { cloneElement, lazy, Suspense, useEffect, useId, useState } from 'react';
 import { Activity, CalendarDays, ChevronRight, ClipboardList, FileText, FlaskConical, HeartPulse, House, LogOut, Stethoscope, UsersRound } from 'lucide-react';
 const TrendChart = lazy(() => import('./TrendChart'));
 
@@ -90,19 +90,20 @@ export const ErrorMessage = ({ children }) => children ? <p className="error" ro
 export const Empty = ({ children }) => <p className="empty">{children}</p>;
 
 export function Field({ label, children }) {
-  return <label className="field"><span>{label}</span>{children}</label>;
+  const id = useId();
+  return <label className="field"><span id={id}>{label}</span>{cloneElement(children, { 'aria-labelledby': id })}</label>;
 }
 
 export function SelectField({ label, children, ...props }) {
   return <Field label={label}><select {...props}>{children}</select></Field>;
 }
 
-export function ActionForm({ action, label, children, className = '' }) {
+export function ActionForm({ action, label, children, className = '', disabled = false }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function submit(event) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || disabled) return;
     const form = event.currentTarget;
     setBusy(true);
     setError('');
@@ -117,7 +118,7 @@ export function ActionForm({ action, label, children, className = '' }) {
   return <form onSubmit={submit} className={`form ${className}`}>
     {children}
     <ErrorMessage>{error}</ErrorMessage>
-    <div><button className="button primary" disabled={busy}>{busy ? 'Saving…' : label}</button></div>
+    <div><button className="button primary" disabled={busy || disabled}>{busy ? 'Saving…' : label}</button></div>
   </form>;
 }
 
@@ -141,7 +142,7 @@ export function BookingForm({ patient, facilities, day, assisted, onBooked }) {
     const search = new URLSearchParams({ patientId: patient.id, facilityId, day: chosenDay });
     return api('/slots?' + search);
   }, [patient.id, facilityId, chosenDay, entry, revision]);
-  return <ActionForm label={walkIn ? 'Add to today’s queue' : 'Book appointment'} action={async (body, form) => {
+  return <ActionForm label={walkIn ? 'Add to today’s queue' : 'Book appointment'} disabled={!walkIn && !options.value?.slots.length} action={async (body, form) => {
     await api('/appointments', 'POST', { ...body, walkIn, patientId: patient.id, day: chosenDay, facilityId });
     form.elements.reason.value = '';
     revise((value) => value + 1);
@@ -157,7 +158,7 @@ export function BookingForm({ patient, facilities, day, assisted, onBooked }) {
       {!walkIn && <Field label="Date"><input type="date" value={chosenDay} min={day} required onChange={(event) => setDay(event.target.value)} /></Field>}
     </div>
     {!walkIn && <SelectField label="Available time" name="time" key={facilityId + chosenDay + revision} defaultValue="" required>
-      <option value="" disabled>{options.loading ? 'Finding available times…' : options.value?.slots.length ? 'Select a time' : 'No times available'}</option>
+      <option value="" disabled>{options.loading ? 'Finding available times…' : options.value?.slots.length ? 'Select a time' : 'Choose another date'}</option>
       {options.value?.slots.map((slot) => <option key={slot}>{slot}</option>)}
     </SelectField>}
     <ErrorMessage>{options.error}</ErrorMessage>

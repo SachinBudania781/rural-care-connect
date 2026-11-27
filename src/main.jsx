@@ -90,7 +90,7 @@ function Workspace({ user, leave }) {
     <ErrorMessage>{loadError}</ErrorMessage>
     {state ? <View state={state} page={page} go={go} commit={commit} version={version} /> : !loadError && <Hint>Loading workspace…</Hint>}
     {notice && <div className={`toast toast-${notice.type}`} role={notice.type === 'error' ? 'alert' : 'status'}>
-      {notice.type === 'success' && <CheckCircle2 size={19} aria-hidden />}{notice.message}
+      {notice.type === 'success' && <CheckCircle2 size={19} aria-hidden />}<span>{notice.message}</span>
       <button type="button" aria-label="Dismiss message" onClick={() => setNotice(null)}>×</button>
     </div>}
   </Shell>;
