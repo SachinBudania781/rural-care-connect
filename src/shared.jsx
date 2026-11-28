@@ -1,26 +1,38 @@
 import { cloneElement, lazy, Suspense, useEffect, useId, useState } from 'react';
-import { CalendarDays, ChevronRight, ClipboardList, FileText, FlaskConical, HeartPulse, House, LogOut, Stethoscope, UsersRound } from 'lucide-react';
+import { CalendarDays, ChevronRight, ClipboardList, FileText, FlaskConical, HeartPulse, House, LogOut, Pill, ShieldCheck, Stethoscope, UsersRound } from 'lucide-react';
 import { Aurora } from './Glass3D';
 import { currentPortal, portals } from './portals';
 const TrendChart = lazy(() => import('./TrendChart'));
 
 export const roles = {
-  patient: { name: 'Patient', icon: HeartPulse, summary: 'Appointments, results and follow-up dates', pages: [
-    ['home', 'Home', House], ['booking', 'Appointments', CalendarDays], ['records', 'Records', FileText], ['family', 'Family access', UsersRound],
+  patient: { name: 'Patient', icon: HeartPulse, summary: 'Appointments, medicines, results and privacy', pages: [
+    ['home', 'Home', House], ['booking', 'Appointments', CalendarDays], ['medicines', 'Medicines', Pill], ['records', 'Records', FileText], ['privacy', 'Privacy', ShieldCheck],
   ] },
   family: { name: 'Family', icon: UsersRound, summary: 'Book for a family member', pages: [
     ['home', 'Home', House], ['booking', 'Appointments', CalendarDays],
   ] },
-  doctor: { name: 'Doctor', icon: Stethoscope, summary: 'OPD queue, patient history and home reviews', pages: [
-    ['today', 'Today’s OPD', CalendarDays], ['reviews', 'Home reviews', ClipboardList], ['patients', 'Patients', UsersRound],
+  doctor: { name: 'Doctor', icon: Stethoscope, summary: 'OPD queue, results, patient history and home reviews', pages: [
+    ['today', 'Today’s OPD', CalendarDays], ['results', 'Results', FlaskConical], ['reviews', 'Home reviews', ClipboardList], ['patients', 'Patients', UsersRound],
   ] },
   anm: { name: 'ANM', icon: House, summary: 'Home visits and assisted booking', pages: [
     ['visits', 'Home visits', House], ['booking', 'Appointments', CalendarDays], ['patients', 'Patients', UsersRound],
   ] },
-  lab: { name: 'Lab', icon: FlaskConical, summary: 'Test orders and published results', pages: [
+  lab: { name: 'Lab', icon: FlaskConical, summary: 'Samples, test orders and published results', pages: [
     ['worklist', 'Worklist', ClipboardList], ['published', 'Published', FileText],
   ] },
 };
+
+/* Small counts shown beside navigation items so urgent work is visible from any page. */
+export function navCounts(role, state) {
+  if (!state) return {};
+  if (role === 'doctor') return {
+    results: state.inbox?.length ?? 0,
+    reviews: state.followups.filter((item) => item.status === 'submitted').length,
+  };
+  if (role === 'anm') return { visits: state.followups.filter((item) => item.status === 'due' && item.due_day <= state.day).length };
+  if (role === 'lab') return { worklist: state.labs.filter((item) => !item.published_at).length };
+  return {};
+}
 
 export async function api(path, method = 'GET', body) {
   const config = { method, credentials: 'same-origin', headers: { 'X-GaonPulse-Portal': currentPortal() } };
@@ -45,7 +57,8 @@ export const visitWindow = (visit) => ({ morning: 'Morning', afternoon: 'Afterno
 const statusLabels = {
   booked: 'Booked', 'checked-in': 'Checked in', 'in-progress': 'In consultation', completed: 'Completed',
   cancelled: 'Cancelled', 'no-show': 'Did not attend', due: 'Due', overdue: 'Overdue', scheduled: 'Scheduled', submitted: 'Awaiting review',
-  reviewed: 'Clinician replied', pending: 'Pending', published: 'Published',
+  reviewed: 'Clinician replied', pending: 'Pending', published: 'Published', 'awaiting-sample': 'Awaiting sample',
+  'in-testing': 'In testing', active: 'Active', stopped: 'Stopped', ended: 'Course ended',
 };
 export const activeBooking = (row) => ['booked', 'checked-in', 'in-progress'].includes(row.status);
 
@@ -97,6 +110,21 @@ export function PageHeading({ title, description, action }) {
 
 export const Badge = ({ value }) => <span className={`badge badge-${value}`}>{statusLabels[value] || value}</span>;
 export const Priority = ({ visit }) => visit.priority === 'priority' ? <span className="badge badge-due">Priority</span> : null;
+
+const flagLabels = { normal: 'In range', borderline: 'Borderline', abnormal: 'Out of range', critical: 'Critical' };
+const patientFlagLabels = { normal: 'In range', borderline: 'Slightly outside range', abnormal: 'Outside range', critical: 'Needs attention' };
+export const flagRank = { critical: 0, abnormal: 1, borderline: 2, normal: 3 };
+export function Flag({ level, patient = false }) {
+  if (!level) return null;
+  return <span className={`flag flag-${level}`}><i aria-hidden />{(patient ? patientFlagLabels : flagLabels)[level]}</span>;
+}
+
+export function Stats({ items }) {
+  return <div className="stats" role="list">{items.map(({ label, value, tone = '', icon: Icon }) => <div key={label} role="listitem" className={`stat ${tone}`}>
+    {Icon && <span className="stat-icon"><Icon size={18} aria-hidden /></span>}
+    <strong>{value}</strong><span>{label}</span>
+  </div>)}</div>;
+}
 export const Hint = ({ children }) => <p className="muted">{children}</p>;
 export const ErrorMessage = ({ children }) => children ? <p className="error" role="alert">{children}</p> : null;
 export const Empty = ({ children }) => <p className="empty">{children}</p>;
@@ -200,7 +228,7 @@ export function Appointments({ items, onChange, day, staff = false }) {
   </div>)}</div>;
 }
 
-export function Results({ results }) {
+export function Results({ results, patient = false }) {
   if (!results.length) return <Empty>No published results yet.</Empty>;
   const groups = new Map();
   for (const result of results) {
@@ -212,20 +240,23 @@ export function Results({ results }) {
     const sorted = [...group].sort((a, b) => a.result_day.localeCompare(b.result_day));
     const latest = sorted.at(-1);
     const data = sorted.map((result) => ({ day: displayDate(result.result_day), value: result.result_value }));
-    return <div className="result-group" key={label}>
-      <div className="result-top"><h3>{label}</h3><strong>{latest.result_value} {latest.result_unit}</strong></div>
+    return <div className={`result-group tone-${latest.flag ?? 'none'}`} key={label}>
+      <div className="result-top">
+        <div><h3>{latest.test}</h3>{latest.range && <p className="range">Usual range: {latest.range}</p>}</div>
+        <div className="result-value"><strong>{latest.result_value} <small>{latest.result_unit}</small></strong><Flag level={latest.flag} patient={patient} /></div>
+      </div>
       {data.length > 1 && <Suspense fallback={<p className="muted">Loading trend…</p>}>
         <TrendChart data={data} label={label} unit={latest.result_unit} test={latest.test} />
       </Suspense>}
       {sorted.slice().reverse().map((result) => <details className="record" id={`lab-${result.id}`} key={result.id}>
-        <summary>{displayDate(result.result_day)} · {result.result_value} {result.result_unit}</summary>
-        <p>{result.facility}{result.result_note && ' · ' + result.result_note}</p>
+        <summary><span>{displayDate(result.result_day)} · {result.result_value} {result.result_unit}</span><Flag level={result.flag} patient={patient} /></summary>
+        <p>{result.facility}{result.sample_id && ' · Sample ' + result.sample_id}{result.result_note && ' · ' + result.result_note}</p>
       </details>)}
     </div>;
   })}</div>;
 }
 
-export function Shell({ portal, user, page, go, logout, children }) {
+export function Shell({ portal, user, page, go, logout, counts = {}, children }) {
   const role = roles[user.role];
   const app = portals[portal];
   const RoleIcon = role.icon;
@@ -235,7 +266,7 @@ export function Shell({ portal, user, page, go, logout, children }) {
     go(role.pages[0][0]);
   };
   return <div className={`workspace portal-${portal}`}>
-    {portal === 'patient' && <Aurora />}
+    <Aurora />
     <a className="skip-link" href="#main">Skip to main content</a>
     <aside className="sidebar">
       <Brand app={app} onClick={returnHome} />
@@ -243,6 +274,7 @@ export function Shell({ portal, user, page, go, logout, children }) {
       <nav className="side-nav" aria-label={role.name + ' navigation'}>
         {role.pages.map(([id, label, Icon]) => <button key={id} type="button" aria-current={page === id ? 'page' : undefined} onClick={() => go(id)}>
           <Icon size={18} aria-hidden /><span>{label}</span>
+          {counts[id] > 0 && <b className="nav-count" aria-label={counts[id] + ' need attention'}>{counts[id]}</b>}
         </button>)}
       </nav>
       <button className="button quiet switch-desktop" onClick={logout}><LogOut size={17} aria-hidden /> Sign out</button>

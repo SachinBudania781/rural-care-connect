@@ -1,11 +1,16 @@
 import { useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Eye, EyeOff, FlaskConical, House, MapPin, Stethoscope } from 'lucide-react';
-import { Aurora, GlassCross, GlassOrb, useTilt } from './Glass3D';
+import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole } from 'lucide-react';
+import { Aurora, GlassCross, GlassFlask, GlassHeart, GlassOrb, GlassPin, useTilt } from './Glass3D';
 import { api, ErrorMessage } from './shared';
 import { portals } from './portals';
 import './login.css';
 
-const patientOrb = ['#ffe3f1', '#ff9ccf', '#a66bff'];
+const art = {
+  patient: { Shape: GlassCross, orb: ['#ffe3f1', '#ff9ccf', '#a66bff'] },
+  anm: { Shape: GlassPin, orb: ['#fdfff0', '#c8f08a', '#2fb37c'] },
+  doctor: { Shape: GlassHeart, orb: ['#ecfdff', '#8ee6ff', '#6a5cff'] },
+  lab: { Shape: GlassFlask, orb: ['#fff8e6', '#ffd27a', '#ff7a45'] },
+};
 
 function splashSeen(storageKey) {
   try {
@@ -16,23 +21,8 @@ function splashSeen(storageKey) {
 }
 
 function PortalArt({ portal }) {
-  switch (portal) {
-    case 'anm':
-      return <div className="portal-art field-map" aria-hidden="true">
-        <div className="field-route" /><span className="field-home"><House size={33} /></span><span className="field-pin"><MapPin size={38} /></span>
-      </div>;
-    case 'doctor':
-      return <div className="portal-art clinic-board" aria-hidden="true">
-        <div className="clinic-sheet"><i /><i /><i /></div>
-        <div className="clinic-instrument"><Stethoscope size={76} strokeWidth={1.25} /></div>
-      </div>;
-    case 'lab':
-      return <div className="portal-art lab-rack" aria-hidden="true">
-        <div className="lab-tubes"><i /><i /><i /></div><span className="lab-instrument"><FlaskConical size={57} strokeWidth={1.5} /></span>
-      </div>;
-    default:
-      return <><GlassCross size={300} /><GlassOrb size={70} className="ob-login2-moon" colors={patientOrb} /></>;
-  }
+  const { Shape, orb } = art[portal] ?? art.patient;
+  return <><Shape size={300} /><GlassOrb size={70} className="ob-login2-moon" colors={orb} /><GlassOrb size={34} className="ob-login2-moon small" colors={orb} /></>;
 }
 
 function AccountSetup({ onFinish, onBack }) {
@@ -123,8 +113,8 @@ export default function Login({ portal, signIn, startupError }) {
   }
 
   return <main className={`ob-login2 portal-${portal} screen-${screen}`}>
-    {portal === 'patient' && <Aurora />}
-    <section className="ob-login2-hero" ref={portal === 'patient' ? tilt : undefined}>
+    <Aurora />
+    <section className="ob-login2-hero" ref={tilt}>
       <div className="ob-login2-brand"><span className="ob-mark"><Icon size={19} aria-hidden /></span>{selected.audience}</div>
       <div className="ob-login2-art"><PortalArt portal={portal} /></div>
       <div className="ob-login2-copy">
@@ -168,6 +158,7 @@ export default function Login({ portal, signIn, startupError }) {
           <button className="ob-cta" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<span><ArrowRight size={18} aria-hidden /></span></button>
           {portal === 'patient' && <button className="ob-textlink" type="button" disabled={busy} onClick={() => setSetup(true)}>Set up a patient or family account</button>}
         </form>
+        <p className="ob-secure-note"><LockKeyhole size={14} aria-hidden />Encrypted connection. Sessions end after 8 hours or when you sign out.</p>
         </>}
       </div>
     </section>

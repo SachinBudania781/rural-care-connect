@@ -8,7 +8,7 @@ export default function TrendChart({ data, label, unit, test }) {
         <XAxis dataKey="day" tick={{ fontSize: 11 }} tickFormatter={(value) => value.split(' ').slice(0, 2).join(' ')} />
         <YAxis domain={['auto', 'auto']} tick={{ fontSize: 11 }} />
         <Tooltip formatter={(value) => [`${value} ${unit}`, test]} />
-        <Line type="linear" dataKey="value" stroke="#147d87" strokeWidth={2.4} dot={{ r: 4 }} isAnimationActive={false} />
+        <Line type="linear" dataKey="value" stroke="currentColor" strokeWidth={2.4} dot={{ r: 4 }} isAnimationActive={false} />
       </LineChart>
     </ResponsiveContainer>
   </div>;

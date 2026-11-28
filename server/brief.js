@@ -1,4 +1,5 @@
 import { BedrockRuntimeClient, ConverseCommand } from '@aws-sdk/client-bedrock-runtime';
+import { frequencyLabels } from '../shared/clinical.js';
 
 const stopWords = new Set(['about', 'after', 'before', 'could', 'does', 'have', 'last', 'patient', 'since', 'that', 'their', 'this', 'what', 'which', 'were', 'with']);
 const words = (line) => (line.toLowerCase().replace(/\bbp\b/g, 'blood pressure')
@@ -12,8 +13,15 @@ function displayDate(value) {
   }).format(new Date(value));
 }
 
-export function recordSources({ visits, results, homeVisits }) {
+const adherenceLabels = { regular: 'taking medicines regularly', missed: 'missed some doses', stopped: 'stopped medicines' };
+
+export function recordSources({ visits, results, homeVisits, medications = [] }) {
   return [
+    ...medications.map((item) => ({
+      id: `med-${item.id}`, kind: 'medicine', label: `${item.name} ${item.dose}`, day: item.start_day,
+      excerpt: [`${item.name} ${item.dose}, ${frequencyLabels[item.frequency] ?? item.frequency}`, item.instructions,
+        `Prescribed from ${item.start_day} to ${item.end_day}`, item.status === 'stopped' ? 'Stopped by the clinician' : ''].filter(Boolean).join('. '),
+    })),
     ...visits.map((item) => ({
       id: `visit-${item.id}`, kind: 'clinic', label: 'Clinic note', day: displayDate(item.recorded_at),
       excerpt: [item.symptoms, item.assessment, item.plan].filter(Boolean).join('\n\n'),
@@ -28,6 +36,7 @@ export function recordSources({ visits, results, homeVisits }) {
         item.observations,
         item.glucose == null ? '' : `${item.glucose_type} glucose ${item.glucose} mg/dL`,
         item.systolic == null ? '' : `Blood pressure ${item.systolic}/${item.diastolic} mmHg`,
+        item.adherence ? `Medicine adherence: ${adherenceLabels[item.adherence] ?? item.adherence}` : '',
         item.response ? `Clinician response: ${item.response}` : '',
       ].filter(Boolean).join('\n\n'),
     })),
@@ -39,7 +48,8 @@ function retrieve(records, question) {
   const themes = {
     clinic: ['appointment', 'clinic', 'consultation', 'visit', 'symptoms', 'symptom', 'assessment'],
     lab: ['lab', 'result', 'results', 'glucose', 'sugar', 'hba1c', 'tests', 'test', 'hemoglobin'],
-    home: ['anm', 'home', 'follow-up', 'reading', 'readings', 'glucose', 'pressure'],
+    home: ['anm', 'home', 'follow-up', 'reading', 'readings', 'glucose', 'pressure', 'adherence'],
+    medicine: ['medicine', 'medicines', 'medication', 'medications', 'tablet', 'tablets', 'dose', 'doses', 'prescribed', 'prescription', 'adherence'],
   };
   const ranked = records.map((record) => {
     const recordWords = new Set(words(`${record.label} ${record.excerpt}`));
@@ -105,8 +115,8 @@ async function askBedrock(question, sources) {
   }
 }
 
-export async function answerFromRecords({ question, visits, results, homeVisits }, generate = askBedrock) {
-  const records = recordSources({ visits, results, homeVisits });
+export async function answerFromRecords({ question, visits, results, homeVisits, medications }, generate = askBedrock) {
+  const records = recordSources({ visits, results, homeVisits, medications });
   const sources = retrieve(records, question);
   const answer = sources.length ? await generate(question, sources) : null;
   if (answer) return answer;

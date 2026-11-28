@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CheckCircle2 } from 'lucide-react';
 import '@fontsource-variable/inter';
-import { api, ErrorMessage, Hint, roles, Shell } from './shared';
+import { api, ErrorMessage, Hint, navCounts, roles, Shell } from './shared';
 import { AnmWorkspace, PatientWorkspace } from './people';
 import { DoctorWorkspace, LabWorkspace } from './clinician';
 import Login from './Login';
@@ -67,7 +67,7 @@ function Workspace({ portal, user, leave, signOutError }) {
     await refresh();
   }
   const View = { patient: PatientWorkspace, family: PatientWorkspace, doctor: DoctorWorkspace, anm: AnmWorkspace, lab: LabWorkspace }[user.role];
-  return <Shell portal={portal} user={user} page={page} go={go} logout={leave}>
+  return <Shell portal={portal} user={user} page={page} go={go} logout={leave} counts={navCounts(user.role, state)}>
     <ErrorMessage>{loadError || signOutError}</ErrorMessage>
     {state ? <View state={state} page={page} go={go} commit={commit} version={version} /> : !loadError && <Hint>Loading workspace…</Hint>}
     {notice && <div className={`toast toast-${notice.type}`} role={notice.type === 'error' ? 'alert' : 'status'}>
