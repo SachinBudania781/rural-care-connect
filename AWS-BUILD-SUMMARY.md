@@ -1,14 +1,21 @@
-# Rural Care Connect AWS build summary
+# GaonPulse AWS build summary
 
-Rural Care Connect connects clinic appointments, lab results, and ANM home visits in one patient record. Patients, family members, doctors, ANMs, and lab staff sign in with their own accounts. The hackathon build uses fictional patient records.
+GaonPulse connects clinic appointments, lab results, and ANM home visits in one patient record. Each app has a dedicated sign-in. The hackathon build uses fictional patient records.
 
 ## AWS services and their purpose
 
-The live prototype runs in `us-east-1` on a Free Tier–eligible `t3.small` EC2 instance. The deployed application is release `ebff432`. [Open Rural Care Connect](https://34.194.196.60)
+The prototype runs in `us-east-1` on a Free Tier–eligible `t3.small` EC2 instance.
+
+| App | Live entry point |
+| --- | --- |
+| GaonPulse Care (patient and family) | [Open Care](https://34.194.196.60) |
+| GaonPulse Field (ANM) | [Open Field](https://34.194.196.60/anm) |
+| GaonPulse Clinic (doctor) | [Open Clinic](https://34.194.196.60/doctor) |
+| GaonPulse Lab | [Open Lab](https://34.194.196.60/lab) |
 
 | AWS service | Role in the build |
 | --- | --- |
-| Amazon EC2 | Runs the four web workspaces, the API, and the HTTPS reverse proxy on one Linux instance. Keeping the API and frontends on one host gives the workspaces a single URL. |
+| Amazon EC2 | Runs the four apps, shared API, and HTTPS reverse proxy on one Linux instance. Each app has its own entry point and session. |
 | Amazon EBS | Keeps the SQLite record database and HTTPS certificates on an encrypted 16 GiB `gp3` volume across application restarts. |
 | Amazon S3 | Holds the private release archive used to initialize the instance. The archive contains the application and an initialized database with password hashes. The instance role is scoped to that release object. |
 | Amazon Bedrock | Configured with Amazon Nova Lite (`amazon.nova-lite-v1:0`) to write the doctor's history brief using records from one authorized patient. The integration limits daily model requests. While Bedrock invocation is restricted, the doctor can retrieve and open matching clinic notes, lab results, and ANM observations. |

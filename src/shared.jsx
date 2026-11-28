@@ -1,6 +1,7 @@
 import { cloneElement, lazy, Suspense, useEffect, useId, useState } from 'react';
-import { Activity, CalendarDays, ChevronRight, ClipboardList, FileText, FlaskConical, HeartPulse, House, LogOut, Stethoscope, UsersRound } from 'lucide-react';
+import { CalendarDays, ChevronRight, ClipboardList, FileText, FlaskConical, HeartPulse, House, LogOut, Stethoscope, UsersRound } from 'lucide-react';
 import { Aurora } from './Glass3D';
+import { currentPortal, portals } from './portals';
 const TrendChart = lazy(() => import('./TrendChart'));
 
 export const roles = {
@@ -22,9 +23,9 @@ export const roles = {
 };
 
 export async function api(path, method = 'GET', body) {
-  const config = { method, credentials: 'same-origin' };
+  const config = { method, credentials: 'same-origin', headers: { 'X-GaonPulse-Portal': currentPortal() } };
   if (body !== undefined) {
-    config.headers = { 'Content-Type': 'application/json' };
+    config.headers['Content-Type'] = 'application/json';
     config.body = JSON.stringify(body);
   }
   const response = await fetch('/api' + path, config);
@@ -71,8 +72,9 @@ export function useRemote(loader, dependencies) {
   return state;
 }
 
-export function Brand() {
-  return <a className="brand" href="/"><span className="brand-mark"><Activity size={23} aria-hidden /></span><span>Rural Care Connect</span></a>;
+function Brand({ app, onClick }) {
+  const Icon = app.icon;
+  return <a className="brand" href={app.href} onClick={onClick}><span className="brand-mark"><Icon size={22} aria-hidden /></span><span>{app.name}</span></a>;
 }
 
 export function Panel({ id, title, description, action, children, className = '' }) {
@@ -223,15 +225,20 @@ export function Results({ results }) {
   })}</div>;
 }
 
-export function Shell({ user, page, go, logout, children }) {
+export function Shell({ portal, user, page, go, logout, children }) {
   const role = roles[user.role];
+  const app = portals[portal];
   const RoleIcon = role.icon;
-  const color = user.role === 'doctor' ? 'doctor' : user.role === 'anm' || user.role === 'lab' ? 'staff' : 'patient';
-  return <div className={`workspace portal-${color}`}>
-    <Aurora tone={color} />
+  const returnHome = (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    go(role.pages[0][0]);
+  };
+  return <div className={`workspace portal-${portal}`}>
+    {portal === 'patient' && <Aurora />}
     <a className="skip-link" href="#main">Skip to main content</a>
     <aside className="sidebar">
-      <Brand />
+      <Brand app={app} onClick={returnHome} />
       <div className="profile"><span className="avatar">{initials(user.name)}</span><div><strong>{user.name}</strong><span>{user.facility || role.name + ' workspace'}</span></div></div>
       <nav className="side-nav" aria-label={role.name + ' navigation'}>
         {role.pages.map(([id, label, Icon]) => <button key={id} type="button" aria-current={page === id ? 'page' : undefined} onClick={() => go(id)}>
@@ -242,6 +249,7 @@ export function Shell({ user, page, go, logout, children }) {
     </aside>
     <div className="main-area">
       <header className="topbar">
+        <Brand app={app} onClick={returnHome} />
         <div className="breadcrumb"><RoleIcon size={16} aria-hidden /> {role.name} <span> / </span><strong>{role.pages.find(([id]) => id === page)?.[1]}</strong></div>
         <div className="top-actions"><button type="button" className="button quiet switch-mobile" onClick={logout} aria-label="Sign out"><LogOut size={18} aria-hidden /></button></div>
       </header>

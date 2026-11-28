@@ -6,11 +6,10 @@ import { api, ErrorMessage, Hint, roles, Shell } from './shared';
 import { AnmWorkspace, PatientWorkspace } from './people';
 import { DoctorWorkspace, LabWorkspace } from './clinician';
 import Login from './Login';
+import { currentPortal, portalForRole, portals } from './portals';
 import './styles.css';
 
-const currentPortal = () => window.location.pathname.split('/')[1];
-
-function Workspace({ user, leave, signOutError }) {
+function Workspace({ portal, user, leave, signOutError }) {
   const [page, setPage] = useState(roles[user.role].pages[0][0]);
   const [state, setState] = useState(null);
   const [version, setVersion] = useState(0);
@@ -68,7 +67,7 @@ function Workspace({ user, leave, signOutError }) {
     await refresh();
   }
   const View = { patient: PatientWorkspace, family: PatientWorkspace, doctor: DoctorWorkspace, anm: AnmWorkspace, lab: LabWorkspace }[user.role];
-  return <Shell user={user} page={page} go={go} logout={leave}>
+  return <Shell portal={portal} user={user} page={page} go={go} logout={leave}>
     <ErrorMessage>{loadError || signOutError}</ErrorMessage>
     {state ? <View state={state} page={page} go={go} commit={commit} version={version} /> : !loadError && <Hint>Loading workspace…</Hint>}
     {notice && <div className={`toast toast-${notice.type}`} role={notice.type === 'error' ? 'alert' : 'status'}>
@@ -78,20 +77,21 @@ function Workspace({ user, leave, signOutError }) {
   </Shell>;
 }
 
-function App() {
+function App({ portal }) {
   const [user, setUser] = useState(null);
   const [booting, setBooting] = useState(true);
   const [error, setError] = useState('');
   useEffect(() => {
     api('/session').then((result) => {
-      if (result.user && (!currentPortal() || result.user.role === currentPortal())) setUser(result.user);
+      if (result.user && portalForRole(result.user.role) === portal) setUser(result.user);
     }).catch((err) => setError(err.message)).finally(() => setBooting(false));
-  }, []);
+  }, [portal]);
+  useEffect(() => {
+    document.title = user ? portals[portal].name : `Sign in · ${portals[portal].name}`;
+  }, [portal, user]);
   async function enter(credentials) {
     setError('');
-    const result = await api('/session', 'POST', credentials);
-    window.history.replaceState(null, '', '/' + result.user.role);
-    document.title = 'Rural Care Connect · ' + roles[result.user.role].name;
+    const result = await api('/session', 'POST', { ...credentials, portal });
     setUser(result.user);
   }
   async function leave() {
@@ -106,9 +106,9 @@ function App() {
     setError('');
     setUser(null);
   }
-  if (booting) return <main className="loading">Loading Rural Care Connect…</main>;
-  return user ? <Workspace key={user.id} user={user} leave={leave} signOutError={error} />
-    : <Login initialPortal={currentPortal()} signIn={enter} startupError={error} />;
+  if (booting) return <main className="loading">Loading {portals[portal].name}…</main>;
+  return user ? <Workspace key={user.id} portal={portal} user={user} leave={leave} signOutError={error} />
+    : <Login portal={portal} signIn={enter} startupError={error} />;
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+createRoot(document.getElementById('root')).render(<App portal={currentPortal()} />);

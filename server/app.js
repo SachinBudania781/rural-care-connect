@@ -7,6 +7,9 @@ import { answerFromRecords } from './brief.js';
 import { checkPassword, normalizeAccount, passwordCredential, validPassword } from './passwords.js';
 
 const cookieName = 'rural_care_session';
+const portalRoles = new Map([
+  ['patient', ['patient', 'family']], ['anm', ['anm']], ['doctor', ['doctor']], ['lab', ['lab']],
+]);
 const sessionTime = 8 * 60 * 60 * 1000;
 const hash = (text) => createHash('sha256').update(text).digest('hex');
 const sessionHash = (token) => hash('password-session:' + token);
@@ -58,6 +61,9 @@ export function createApp({
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     requireValue(['GET', 'HEAD'].includes(req.method) || req.get('sec-fetch-site') !== 'cross-site', 'Cross-site request blocked.', 403);
+    const portal = req.get('X-GaonPulse-Portal');
+    requireValue(portal === undefined || portalRoles.has(portal), 'Choose a valid app.');
+    req.portal = portal;
     next();
   });
   app.use('/api', express.json({ limit: '32kb' }));
@@ -65,7 +71,14 @@ export function createApp({
   const accountInfo = `SELECT a.id, a.name, a.role, a.facility_id, a.village,
     f.name AS facility, f.block FROM account a LEFT JOIN facility f ON a.facility_id = f.id`;
   const cookieOptions = { httpOnly: true, sameSite: 'strict', secure: secureCookie, path: '/' };
-  const tokenFrom = (req) => req.get('cookie')?.match(/(?:^|;\s*)rural_care_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+  const sessionCookie = (req) => req.portal ? `${cookieName}_${req.portal}` : cookieName;
+  const tokenFrom = (req) => req.get('cookie')?.match(new RegExp(`(?:^|;\\s*)${sessionCookie(req)}=([a-f0-9]{64})(?:;|$)`))?.[1];
+  function sessionAccount(req) {
+    const token = tokenFrom(req);
+    const user = token && get(`${accountInfo} JOIN session s ON a.id = s.account_id
+      WHERE s.token_hash = ? AND s.expires_at > ?`, sessionHash(token), Date.now());
+    return user && (!req.portal || portalRoles.get(req.portal).includes(user.role)) ? user : null;
+  }
   const patientScope = {
     anm: ['p.village = ? AND p.block = ?', (user) => [user.village, user.block]],
     doctor: [`(p.clinic_id = ? OR EXISTS (
@@ -116,17 +129,14 @@ export function createApp({
       JOIN account d ON f.doctor_id = d.id JOIN account a ON f.anm_id = a.id`;
 
   app.get('/api/session', (req, res) => {
-    const token = tokenFrom(req);
-    const user = token && get(`${accountInfo} JOIN session s ON a.id = s.account_id
-      WHERE s.token_hash = ? AND s.expires_at > ?`, sessionHash(token), Date.now());
-    res.json({ user: user || null });
+    res.json({ user: sessionAccount(req) });
   });
 
   app.post('/api/session', async (req, res) => {
     const id = normalizeAccount(req.body?.account);
     const { password, portal } = req.body ?? {};
-    const role = portal === 'patient' ? ['patient', 'family'] : [portal];
-    requireValue(['patient', 'doctor', 'anm', 'lab'].includes(portal) && /^[a-z0-9-]{1,60}$/.test(id)
+    const roles = portalRoles.get(portal);
+    requireValue(roles && (!req.portal || req.portal === portal) && /^[a-z0-9-]{1,60}$/.test(id)
       && typeof password === 'string' && password.length > 0 && password.length <= 128, 'Enter your account ID and password.');
     const now = Date.now();
     const ipKey = hash('ip:' + req.ip);
@@ -143,7 +153,7 @@ export function createApp({
     const credential = get('SELECT salt, hash FROM credential WHERE account_id = ?', id);
     const verified = await checkPassword(password, credential);
     const user = verified ? get(`${accountInfo} WHERE a.id = ?`, id) : null;
-    requireValue(user && role.includes(user.role), 'That account ID and password do not match this workspace.', 401);
+    requireValue(user && roles.includes(user.role), 'That account ID and password do not match this workspace.', 401);
     const currentCredential = get('SELECT hash FROM credential WHERE account_id = ?', id);
     requireValue(currentCredential?.hash === credential.hash, 'That account ID and password do not match this workspace.', 401);
     const token = randomBytes(32).toString('hex');
@@ -155,10 +165,11 @@ export function createApp({
       run('DELETE FROM login_attempt WHERE attempt_key = ?', accountKey);
       run('UPDATE login_attempt SET attempts = attempts - 1 WHERE attempt_key = ?', ipKey);
     });
-    res.cookie(cookieName, token, { ...cookieOptions, maxAge: sessionTime }).json({ user });
+    res.cookie(sessionCookie(req), token, { ...cookieOptions, maxAge: sessionTime }).json({ user });
   });
 
   app.post('/api/account-setup', async (req, res) => {
+    requireValue(!req.portal || req.portal === 'patient', 'Set up your account in GaonPulse Care.', 403);
     const body = req.body ?? {};
     const code = typeof body.code === 'string' ? body.code.replace(/[\s-]/g, '').toUpperCase() : '';
     requireValue(/^[0-9A-F]{24}$/.test(code), 'Enter the complete setup code.');
@@ -190,16 +201,14 @@ export function createApp({
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
   app.use('/api', (req, _res, next) => {
-    const token = tokenFrom(req);
-    req.user = token && get(`${accountInfo} JOIN session s ON a.id = s.account_id
-      WHERE s.token_hash = ? AND s.expires_at > ?`, sessionHash(token), Date.now());
+    req.user = sessionAccount(req);
     requireValue(req.user, 'Sign in to continue.', 401);
     next();
   });
 
   app.delete('/api/session', (req, res) => {
     run('DELETE FROM session WHERE token_hash = ?', sessionHash(tokenFrom(req)));
-    res.clearCookie(cookieName, cookieOptions).sendStatus(204);
+    res.clearCookie(sessionCookie(req), cookieOptions).sendStatus(204);
   });
 
   app.get('/api/workspace', (req, res) => {

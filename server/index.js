@@ -9,4 +9,4 @@ const { app } = createApp({
   trustProxy: process.env.TRUST_PROXY === '1' ? 1 : false,
 });
 
-app.listen(port, host, () => console.log(`Rural Care Connect is listening on http://${host}:${port}`));
+app.listen(port, host, () => console.log(`GaonPulse is listening on http://${host}:${port}`));

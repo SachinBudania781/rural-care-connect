@@ -14,8 +14,9 @@
   --au-shadow-lg: 0 24px 60px -18px rgba(15, 23, 42, .28), 0 8px 20px -10px rgba(15, 23, 42, .12);
 }
 .portal-patient { --accent: #2f6bff; --accent-dark: #1d4fd6; --accent-soft: #e8efff; --accent-ring: #2f6bff30; --au-a: #9cc4ff; --au-b: #c9b8ff; --au-c: #ffc9e4; }
-.portal-doctor { --accent: #6d4aff; --accent-dark: #5130e0; --accent-soft: #efeaff; --accent-ring: #6d4aff30; --au-a: #b9a6ff; --au-b: #9cc4ff; --au-c: #f5c6ff; }
-.portal-staff { --accent: #0e9384; --accent-dark: #0b7468; --accent-soft: #e2f7f3; --accent-ring: #0e938430; --au-a: #9fe8d8; --au-b: #a9d4ff; --au-c: #d9f5c4; }
+.portal-anm { --accent: #328365; --accent-dark: #165c42; --accent-soft: #e5f2e9; --accent-ring: #32836530; --au-bg: #f4f8ee; }
+.portal-doctor { --accent: #7963d5; --accent-dark: #504099; --accent-soft: #eeeaff; --accent-ring: #7963d530; --au-bg: #f4f3fa; }
+.portal-lab { --accent: #b65926; --accent-dark: #853819; --accent-soft: #fff0dd; --accent-ring: #b6592635; --au-bg: #fbf6ee; }
 
 
 /* ---------- Aurora colour field ---------- */
@@ -49,7 +50,7 @@
 .ob-textlink { border: 0; background: none; padding: 0; color: var(--accent-dark); font: 600 13px var(--ob-font); cursor: pointer; }
 
 /* ---------- Login v2 ---------- */
-.ob-login2 { position: relative; min-height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: 1.1fr minmax(440px, .9fr); font-family: var(--ob-font); overflow: hidden; }
+.ob-login2 { position: relative; min-height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: 1.1fr minmax(430px, .9fr); font-family: var(--ob-font); background: var(--au-bg); overflow: hidden; }
 .ob-login2-hero { position: relative; z-index: 1; display: flex; flex-direction: column; padding: 36px 56px 48px; }
 .ob-login2-brand { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 700; letter-spacing: -.4px; }
 .ob-login2 .ob-mark { background: var(--au-ink); }
@@ -60,19 +61,16 @@
 .ob-login2-start { display: none; margin-top: 28px; }
 .ob-login2-panel { position: relative; z-index: 1; display: grid; place-items: center; padding: 32px; }
 .ob-login2-card { width: min(420px, 100%); padding: 36px 32px 28px; border-radius: 32px; background: var(--au-glass); backdrop-filter: blur(28px) saturate(160%); border: 1px solid var(--au-stroke); box-shadow: var(--au-shadow-lg); display: grid; animation: ob-rise .4s cubic-bezier(.2, .8, .2, 1) both; }
-.ob-login2-card > .ob-back { margin-bottom: 18px; }
 .ob-login2-backsplash { display: none !important; }
 .ob-login2-card h2 { font-size: 28px; font-weight: 700; letter-spacing: -.04em; }
 .ob-login2-sub { margin: 6px 0 22px; color: var(--au-ink-3); font-size: 15px; line-height: 1.5; }
-.ob-login2 .ob-segment { background: rgba(15, 23, 42, .05); border-radius: 999px; padding: 4px; }
-.ob-login2 .ob-segment button { border-radius: 999px; }
+.app-sign-in-top { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+.app-sign-in-top > span { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 650; color: var(--accent-dark); }
+.app-sign-in-heading { margin-bottom: 24px; }
 .ob-login2 .ob-field input, .ob-login2 .ob-password input { height: 52px; border-radius: 16px; border-color: rgba(15, 23, 42, .1); background: rgba(255, 255, 255, .9); }
 .ob-field-row { display: flex; justify-content: space-between; align-items: center; }
 .ob-login2 .ob-cta { margin-top: 8px; }
 .ob-mark { display: grid; place-items: center; width: 36px; height: 36px; color: white; border-radius: 11px; }
-.ob-segment { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 18px; }
-.ob-segment button { border: 0; background: transparent; padding: 8px 3px; font: 550 13.5px var(--ob-font); color: var(--au-ink-3); }
-.ob-segment button.active { color: var(--au-ink); background: white; box-shadow: var(--au-shadow); font-weight: 600; }
 .ob-login-form { display: grid; gap: 14px; }
 .ob-field { display: grid; gap: 6px; min-width: 0; }
 .ob-field > span { font-size: 13.5px; font-weight: 550; color: var(--au-ink-2); }
@@ -85,6 +83,74 @@
 .ob-password button:hover { background: #f2f4f8; }
 .ob-reset-help { color: var(--au-ink-2); font-size: 14px; }
 .ob-account-created { margin-bottom: 14px; background: #e4f4ed; padding: 9px 11px; border-radius: 11px; font-size: 14px; color: #165f49; overflow-wrap: anywhere; }
+
+.portal-art { position: relative; width: min(100%, 350px); aspect-ratio: 1.35; }
+.ob-login2.portal-anm .ob-login2-hero {
+  background: radial-gradient(ellipse at 22% 14%, #f6f9e6, transparent 62%), #dcead8;
+  border-right: 1px solid #cfe1cb;
+}
+.ob-login2.portal-anm .ob-mark { background: #245a45; }
+.ob-login2.portal-anm .ob-login2-copy { color: #163a2b; }
+.ob-login2.portal-anm .ob-login2-copy p { color: #365545; }
+.ob-login2.portal-anm .ob-login2-card { border-color: #d7e6d6; border-radius: 21px; background: #fff; box-shadow: 0 20px 46px #2f553016; }
+.ob-login2.portal-anm .ob-cta { background: #165c42; border-radius: 14px; }
+.ob-login2.portal-anm .ob-cta > span { border-radius: 10px; }
+.field-map {
+  border: 1px solid #fff; overflow: hidden; border-radius: 28px;
+  background: repeating-radial-gradient(ellipse at 75% -40%, transparent 0 15px, #8fba9a55 16px 17px, transparent 18px 25px), #eff7e9;
+  box-shadow: 0 20px 48px #2e5c3024; transform: rotate(-5deg);
+}
+.field-route { position: absolute; inset: 25% 26%; border: 3px dashed #48826b; border-left: 0; border-bottom: 0; border-radius: 0 32px 0 0; transform: rotate(-18deg); }
+.field-home, .field-pin { position: absolute; width: 61px; height: 61px; display: grid; place-items: center; box-shadow: 0 8px 24px #2d593b25; }
+.field-home { left: 13%; bottom: 21%; background: #fffdf3; color: #245a45; border-radius: 17px; }
+.field-pin { top: 18%; right: 17%; background: #245a45; color: #f1f9e9; border-radius: 17px; }
+
+.ob-login2.portal-doctor { background: #f9f8fe; }
+.ob-login2.portal-doctor .ob-login2-hero {
+  color: #f6f2ff; background:
+    linear-gradient(90deg, #ad9bff14 1px, transparent 1px) 50% 0 / 42px 42px,
+    linear-gradient(#ad9bff14 1px, transparent 1px) 50% 0 / 42px 42px,
+    radial-gradient(ellipse at 75% 20%, #3c2e63, transparent 68%), #231c37;
+}
+.ob-login2.portal-doctor .ob-mark { background: #51407e; }
+.ob-login2.portal-doctor .ob-login2-copy p { color: #d7cfee; }
+.ob-login2.portal-doctor .ob-login2-card { border: 0; border-radius: 0; background: transparent; box-shadow: none; padding-inline: 0; }
+.ob-login2.portal-doctor .ob-cta { background: #504099; border-radius: 10px; }
+.ob-login2.portal-doctor .ob-cta > span { border-radius: 7px; }
+.ob-login2.portal-doctor .ob-login2-start { background: #eee7ff; color: #2c2048; }
+.ob-login2.portal-doctor .ob-login2-start > span { background: #dcd0fa; }
+.clinic-sheet, .clinic-instrument { position: absolute; display: grid; align-content: center; }
+.clinic-sheet { inset: 7% 25% 12% 8%; gap: 13px; padding: 22px; border: 1px solid #a998f070; border-radius: 15px; background: #55467c; transform: rotate(-8deg); }
+.clinic-sheet i { display: block; width: 75%; height: 9px; border-radius: 6px; background: #b1a2dd; }
+.clinic-sheet i:nth-child(2) { width: 58%; opacity: .7; }
+.clinic-sheet i:nth-child(3) { width: 42%; opacity: .5; }
+.clinic-instrument { right: 4%; bottom: 5%; width: 54%; height: 68%; place-content: center; border: 1px solid #dccdffb0; border-radius: 20px; background: #eee7ff; color: #483579; box-shadow: 0 24px 44px #1509256e; transform: rotate(7deg); }
+
+.ob-login2.portal-lab .ob-login2-hero { background: #f7ebdb; color: #3e2518; }
+.ob-login2.portal-lab .ob-mark { background: #863c20; }
+.ob-login2.portal-lab .ob-login2-copy p { color: #6b4c3a; }
+.ob-login2.portal-lab .ob-login2-card { border: 1px solid #efdbc8; border-top: 4px solid #a64c27; border-radius: 13px; background: #fffdf9; box-shadow: 0 18px 45px #6e351619; }
+.ob-login2.portal-lab .ob-cta { background: #853819; border-radius: 9px; }
+.ob-login2.portal-lab .ob-cta > span { border-radius: 6px; }
+.lab-rack {
+  display: grid; grid-template-columns: 1fr .85fr; align-items: center; gap: 12%; padding: 12%;
+  border-radius: 15px; border: 1px solid #ae6841; background:
+    radial-gradient(circle, #e6a17888 1px, transparent 1.5px) 0 0 / 14px 14px, #703b25;
+  box-shadow: 0 20px 44px #763a2940;
+}
+.lab-tubes { display: flex; justify-content: space-evenly; align-items: end; gap: 8px; padding-bottom: 5px; border-bottom: 5px solid #e8ad86; }
+.lab-tubes i { width: 18%; height: clamp(38px, 9vw, 83px); min-width: 12px; border: 2px solid #fff0d5; border-radius: 4px 4px 14px 14px; background: linear-gradient(transparent 48%, #f3a46a 49%); }
+.lab-tubes i:nth-child(2) { height: clamp(28px, 7vw, 67px); }
+.lab-tubes i:nth-child(3) { height: clamp(43px, 10vw, 99px); }
+.lab-instrument { aspect-ratio: 1; display: grid; place-items: center; color: #743a22; border-radius: 50%; background: #fff1d9; }
+
+@media (min-width: 901px) {
+  .ob-login2.portal-doctor { grid-template-columns: minmax(430px, .84fr) 1.16fr; }
+  .ob-login2.portal-doctor .ob-login2-hero { grid-area: 1 / 2; }
+  .ob-login2.portal-doctor .ob-login2-panel { grid-area: 1 / 1; }
+  .ob-login2.portal-lab .ob-login2-hero { margin: 22px 0 22px 22px; border-radius: 20px; }
+}
+
 @keyframes ob-rise { from { opacity: 0; transform: translateY(8px); } }
 @media (max-width: 900px) {
   .ob-login2 { grid-template-columns: 1fr; }
@@ -100,6 +166,8 @@
   .ob-login2-panel { padding: 20px 16px; align-items: start; min-height: 100dvh; }
   .ob-login2-card { padding: 22px 20px; border-radius: 28px; margin-top: 8px; }
   .ob-login2-backsplash { display: grid !important; }
+  .portal-art { width: min(86%, 325px); }
+  .ob-login2.portal-doctor .ob-login2-card { padding-inline: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ob-aurora i, .ob-glass-cross, .ob-glass-orb, .ob-orb-swirl, .ob-login2-card { animation: none; }

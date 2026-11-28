@@ -1,37 +1,37 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, Eye, EyeOff, HeartPulse } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Eye, EyeOff, FlaskConical, House, MapPin, Stethoscope } from 'lucide-react';
 import { Aurora, GlassCross, GlassOrb, useTilt } from './Glass3D';
 import { api, ErrorMessage } from './shared';
+import { portals } from './portals';
 import './login.css';
 
-const portals = {
-  patient: {
-    label: 'Patient', title: 'Patient and family', description: 'Appointments, follow-ups and lab results.',
-    identifier: 'Patient or family account ID', color: 'patient', art: 'blue',
-    orb: ['#ffe3f1', '#ff9ccf', '#a66bff'],
-  },
-  doctor: {
-    label: 'Doctor', title: 'Doctor workspace', description: 'OPD queue, patient records and home-visit reviews.',
-    identifier: 'Doctor account ID', color: 'doctor', art: 'violet',
-    orb: ['#f3d9ff', '#a77bff', '#5b3fe0'],
-  },
-  anm: {
-    label: 'ANM', title: 'ANM workspace', description: 'Assisted booking and scheduled home visits.',
-    identifier: 'ANM account ID', color: 'staff', art: 'teal',
-    orb: ['#d9fff6', '#3fd0b8', '#0f7f8a'],
-  },
-  lab: {
-    label: 'Lab', title: 'Lab workspace', description: 'Pending test orders and published results.',
-    identifier: 'Lab account ID', color: 'staff', art: 'teal',
-    orb: ['#d9fff6', '#3fd0b8', '#0f7f8a'],
-  },
-};
+const patientOrb = ['#ffe3f1', '#ff9ccf', '#a66bff'];
 
-function splashSeen() {
+function splashSeen(storageKey) {
   try {
-    return sessionStorage.getItem('rural-care-sign-in') === 'open';
+    return sessionStorage.getItem(storageKey) === 'open';
   } catch {
-    return true;
+    return false;
+  }
+}
+
+function PortalArt({ portal }) {
+  switch (portal) {
+    case 'anm':
+      return <div className="portal-art field-map" aria-hidden="true">
+        <div className="field-route" /><span className="field-home"><House size={33} /></span><span className="field-pin"><MapPin size={38} /></span>
+      </div>;
+    case 'doctor':
+      return <div className="portal-art clinic-board" aria-hidden="true">
+        <div className="clinic-sheet"><i /><i /><i /></div>
+        <div className="clinic-instrument"><Stethoscope size={76} strokeWidth={1.25} /></div>
+      </div>;
+    case 'lab':
+      return <div className="portal-art lab-rack" aria-hidden="true">
+        <div className="lab-tubes"><i /><i /><i /></div><span className="lab-instrument"><FlaskConical size={57} strokeWidth={1.5} /></span>
+      </div>;
+    default:
+      return <><GlassCross size={300} /><GlassOrb size={70} className="ob-login2-moon" colors={patientOrb} /></>;
   }
 }
 
@@ -79,9 +79,9 @@ function AccountSetup({ onFinish, onBack }) {
   </>;
 }
 
-export default function Login({ initialPortal, signIn, startupError }) {
-  const [portal, setPortal] = useState(portals[initialPortal] ? initialPortal : 'patient');
-  const [screen, setScreen] = useState(() => splashSeen() ? 'signin' : 'splash');
+export default function Login({ portal, signIn, startupError }) {
+  const storageKey = `gaonpulse-sign-in-${portal}`;
+  const [screen, setScreen] = useState(() => splashSeen(storageKey) ? 'signin' : 'splash');
   const [account, setAccount] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -91,25 +91,21 @@ export default function Login({ initialPortal, signIn, startupError }) {
   const [setup, setSetup] = useState(false);
   const [createdAccount, setCreatedAccount] = useState('');
   const selected = portals[portal];
+  const Icon = selected.icon;
   const tilt = useTilt(10);
-
-  useEffect(() => {
-    document.title = 'Sign in · Rural Care Connect';
-  }, []);
-
-  function choose(next) {
-    setPortal(next);
-    setAccount('');
-    setPassword('');
-    setShowPassword(false);
-    showHelp(false);
-    setCreatedAccount('');
-    setError('');
-  }
+  const signInHeading = useRef(null);
+  const welcomeHeading = useRef(null);
 
   function openForm() {
-    try { sessionStorage.setItem('rural-care-sign-in', 'open'); } catch { /* Private browsing may disable storage. */ }
+    try { sessionStorage.setItem(storageKey, 'open'); } catch { /* Storage can be unavailable. */ }
     setScreen('signin');
+    requestAnimationFrame(() => signInHeading.current?.focus());
+  }
+
+  function backToWelcome() {
+    if (setup) setSetup(false);
+    setScreen('splash');
+    requestAnimationFrame(() => welcomeHeading.current?.focus());
   }
 
   async function submit(event) {
@@ -118,7 +114,7 @@ export default function Login({ initialPortal, signIn, startupError }) {
     setBusy(true);
     setError('');
     try {
-      await signIn({ account: account.trim(), password, portal });
+      await signIn({ account: account.trim(), password });
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -126,35 +122,30 @@ export default function Login({ initialPortal, signIn, startupError }) {
     }
   }
 
-  return <main className={`ob-login2 portal-${selected.color} screen-${screen}`}>
-    <Aurora tone={selected.color} />
-    <section className="ob-login2-hero" ref={tilt}>
-      <div className="ob-login2-brand"><span className="ob-mark"><HeartPulse size={18} strokeWidth={2.4} aria-hidden /></span>Rural Care Connect</div>
-      <div className="ob-login2-art">
-        <GlassCross size={300} hue={selected.art} />
-        <GlassOrb size={70} className="ob-login2-moon" colors={selected.orb} />
-      </div>
+  return <main className={`ob-login2 portal-${portal} screen-${screen}`}>
+    {portal === 'patient' && <Aurora />}
+    <section className="ob-login2-hero" ref={portal === 'patient' ? tilt : undefined}>
+      <div className="ob-login2-brand"><span className="ob-mark"><Icon size={19} aria-hidden /></span>{selected.audience}</div>
+      <div className="ob-login2-art"><PortalArt portal={portal} /></div>
       <div className="ob-login2-copy">
-        <h1>{selected.title}</h1>
+        <h1 ref={welcomeHeading} tabIndex={-1}>{selected.name}</h1>
         <p>{selected.description}</p>
       </div>
       <button className="ob-cta ob-login2-start" type="button" onClick={openForm}>Get started<span><ArrowRight size={18} aria-hidden /></span></button>
     </section>
     <section className="ob-login2-panel">
       <div className="ob-login2-card">
-        <button type="button" className="ob-back ob-login2-backsplash" onClick={() => setup ? setSetup(false) : setScreen('splash')} aria-label="Back"><ArrowLeft size={18} aria-hidden /></button>
+        <div className="app-sign-in-top">
+          <button type="button" className="ob-back ob-login2-backsplash" onClick={backToWelcome} aria-label="Back to welcome"><ArrowLeft size={18} aria-hidden /></button>
+          <span><Icon size={18} aria-hidden />{selected.name}</span>
+        </div>
         {setup ? <AccountSetup onBack={() => setSetup(false)} onFinish={(id) => {
           setSetup(false);
           setAccount(id);
           setCreatedAccount(id);
           setPassword('');
         }} /> : <>
-        <h2>Sign in</h2>
-        <p className="ob-login2-sub">{selected.title}</p>
-        <div className="ob-segment" role="group" aria-label="Choose your workspace">
-          {Object.entries(portals).map(([key, item]) => <button key={key} type="button" className={portal === key ? 'active' : ''}
-            aria-pressed={portal === key} disabled={busy} onClick={() => choose(key)}>{item.label}</button>)}
-        </div>
+        <h2 className="app-sign-in-heading" ref={signInHeading} tabIndex={-1}>Sign in</h2>
         {createdAccount && <p className="ob-account-created" role="status">Your account ID is <strong>{createdAccount}</strong>. Save it for your next sign-in.</p>}
         <form className="ob-login-form" onSubmit={submit}>
           <label className="ob-field" htmlFor="account-id"><span>{selected.identifier}</span>
@@ -172,7 +163,7 @@ export default function Login({ initialPortal, signIn, startupError }) {
               </button>
             </div>
           </div>
-          {help && <p className="ob-reset-help">Contact your facility administrator to reset your password.</p>}
+          {help && <p className="ob-reset-help">{selected.resetHelp}</p>}
           <ErrorMessage>{error || startupError}</ErrorMessage>
           <button className="ob-cta" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<span><ArrowRight size={18} aria-hidden /></span></button>
           {portal === 'patient' && <button className="ob-textlink" type="button" disabled={busy} onClick={() => setSetup(true)}>Set up a patient or family account</button>}

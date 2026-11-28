@@ -1,6 +1,13 @@
-# Rural Care Connect
+# GaonPulse
 
-Four web workspaces for rural primary care. Patients and authorized family members can book clinic visits. ANMs can book on a patient's behalf, check in walk-ins, and record assigned home visits. Doctors can manage the clinic queue, review visit history, and send follow-up instructions. Lab staff can publish ordered results to the patient record.
+GaonPulse connects clinic appointments, lab results, and home visits through four apps. Each app has its own sign-in and connects to the same patient records within the account's permissions.
+
+| App | Entry point | Main tasks |
+| --- | --- | --- |
+| GaonPulse Care | `/` | Book visits and review appointments or results. Authorized family members can book on a patient's behalf. |
+| GaonPulse Field | `/anm` | Book visits for patients, check in walk-ins, and record assigned home visits. |
+| GaonPulse Clinic | `/doctor` | Manage the OPD queue, review records, and respond to ANM visits. |
+| GaonPulse Lab | `/lab` | Publish ordered lab results to the patient record. |
 
 Staff, villages, clinics, and the lab are configured in the database. Set `SEED_SAMPLE_DATA=true` to initialize a fictional block with a sub-centre, PHC, and CHC. Every account requires a password.
 

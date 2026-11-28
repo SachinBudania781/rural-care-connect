@@ -10,6 +10,10 @@ const layouts = [
   { name: 'laptop', viewport: { width: 1440, height: 900 }, isMobile: false },
   { name: 'mobile', viewport: { width: 360, height: 800 }, isMobile: true },
 ];
+const entryPoints = {
+  Patient: ['/', 'GaonPulse Care'], ANM: ['/anm', 'GaonPulse Field'],
+  Doctor: ['/doctor', 'GaonPulse Clinic'], Lab: ['/lab', 'GaonPulse Lab'],
+};
 const button = (page, name) => page.getByRole('button', { name, exact: typeof name === 'string' });
 const label = (page, name) => page.getByLabel(name, { exact: true });
 const visibleText = (page, value) => page.getByText(value, { exact: typeof value === 'string' }).waitFor();
@@ -31,18 +35,28 @@ async function runJourney(browser, layout) {
   const base = 'http://127.0.0.1:' + server.address().port;
   const date = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
 
+  async function openEntry(context, role) {
+    const page = await context.newPage();
+    page.setDefaultTimeout(12_000);
+    page.on('pageerror', (error) => errors.push(error.message));
+    const [path, name] = entryPoints[role];
+    await page.goto(base + path);
+    await page.getByRole('heading', { name, exact: true }).waitFor();
+    await fits(page);
+    if (layout.isMobile) await button(page, 'Get started').click();
+    await page.getByRole('heading', { name: 'Sign in', exact: true }).waitFor();
+    assert.equal(await page.getByRole('group', { name: 'Choose your workspace' }).count(), 0);
+    assert.equal(await button(page, 'Set up a patient or family account').count(), role === 'Patient' ? 1 : 0);
+    await fits(page);
+    return page;
+  }
+
   async function entry(role) {
     const context = await browser.newContext({
       viewport: layout.viewport, isMobile: layout.isMobile, hasTouch: layout.isMobile, reducedMotion: 'reduce',
     });
     contexts.push(context);
-    const page = await context.newPage();
-    page.setDefaultTimeout(12_000);
-    page.on('pageerror', (error) => errors.push(error.message));
-    await page.goto(base);
-    if (layout.isMobile) await button(page, 'Get started').click();
-    await button(page, role).click();
-    return page;
+    return openEntry(context, role);
   }
 
   async function signIn(page, account) {
@@ -64,6 +78,20 @@ async function runJourney(browser, layout) {
 
   try {
     const anm = await role('ANM');
+    const otherApp = await openEntry(anm.context(), 'Patient');
+    await otherApp.locator('#account-id').fill('anm');
+    await label(otherApp, 'Password').fill(fixturePassword);
+    await button(otherApp, 'Sign in').click();
+    await visibleText(otherApp, /do not match this workspace/);
+    await signIn(otherApp, 'patient');
+    await anm.reload();
+    await anm.locator('.workspace.portal-anm').waitFor();
+    await button(otherApp, 'Sign out').click();
+    await button(otherApp, 'Sign in').waitFor();
+    await anm.reload();
+    await anm.locator('.workspace.portal-anm').waitFor();
+    await otherApp.close();
+
     await button(anm, 'Patients').click();
     await label(anm, 'Full name').fill('Leela Sharma');
     await label(anm, 'Age').fill('60');
