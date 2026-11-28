@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY index.html vite.config.js ./
+COPY shared ./shared
 COPY src ./src
 RUN npm run build && npm prune --omit=dev
 
@@ -13,6 +14,7 @@ RUN install -d -o node -g node /data
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
+COPY shared ./shared
 COPY server ./server
 USER node
 EXPOSE 8787

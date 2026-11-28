@@ -2,9 +2,11 @@ import express from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { clinicDay, clinicTimes, createStore, currentClinicTime, newId, stamp, testTypes, today } from './store.js';
+import { clinicDay, clinicTimes, createStore, currentClinicTime, newId, shiftDay, stamp, testTypes, today } from './store.js';
 import { answerFromRecords } from './brief.js';
+import { speechScript, synthesize, topics, voices } from './speech.js';
 import { checkPassword, normalizeAccount, passwordCredential, validPassword } from './passwords.js';
+import { doseSlots, homeVisitFlags, labLevel, tests } from '../shared/clinical.js';
 
 const cookieName = 'rural_care_session';
 const portalRoles = new Map([
@@ -15,6 +17,15 @@ const hash = (text) => createHash('sha256').update(text).digest('hex');
 const sessionHash = (token) => hash('password-session:' + token);
 const loginWindow = 15 * 60 * 1000;
 const activationWindow = 24 * 60 * 60 * 1000;
+const staffRoles = new Set(['doctor', 'anm', 'lab']);
+const adherenceValues = ['regular', 'missed', 'stopped'];
+
+/* Browser security policy. Scripts, styles, fonts and API calls may only come from this site. */
+const contentPolicy = [
+  "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:", "font-src 'self'",
+  "connect-src 'self'", "media-src 'self' blob:", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+  "manifest-src 'self'", "worker-src 'none'",
+].join('; ');
 
 function requireValue(condition, message, status = 400) {
   if (condition) return;
@@ -45,6 +56,13 @@ function allow(user, ...roles) {
   requireValue(roles.includes(user.role), 'Your role cannot perform this action.', 403);
 }
 
+const withLab = (row) => ({ ...row, flag: labLevel(row.test, row.result_value), range: tests[row.test]?.range ?? '' });
+function withVisit(row) {
+  if (!row.submitted_at) return { ...row, flag: null, danger_signs: [] };
+  const { level, signs } = homeVisitFlags({ glucose: row.glucose, glucoseType: row.glucose_type, systolic: row.systolic, diastolic: row.diastolic });
+  return { ...row, flag: level, danger_signs: signs };
+}
+
 export function createApp({
   databasePath = './data/rural-care.sqlite',
   seedSampleData = false,
@@ -52,21 +70,40 @@ export function createApp({
   trustProxy = false,
   staticDir = 'dist',
   brief = answerFromRecords,
+  speak = synthesize,
+  speechDailyLimit = Number(process.env.SPEECH_DAILY_LIMIT ?? 60),
 } = {}) {
   const store = createStore(databasePath, seedSampleData);
   const { db, get, all, run, transaction } = store;
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', trustProxy);
+  app.use((_req, res, next) => {
+    res.set({
+      'Content-Security-Policy': contentPolicy + (secureCookie ? '; upgrade-insecure-requests' : ''),
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'X-Frame-Options': 'DENY',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()',
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'X-Permitted-Cross-Domain-Policies': 'none',
+    });
+    if (secureCookie) res.set('Strict-Transport-Security', 'max-age=31536000');
+    next();
+  });
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store');
-    requireValue(['GET', 'HEAD'].includes(req.method) || req.get('sec-fetch-site') !== 'cross-site', 'Cross-site request blocked.', 403);
     const portal = req.get('X-GaonPulse-Portal');
     requireValue(portal === undefined || portalRoles.has(portal), 'Choose a valid app.');
+    /* State-changing requests need the app header. Other sites cannot send it without a CORS
+       preflight, and this API never answers one, so forged cross-site requests are refused. */
+    const changesState = !['GET', 'HEAD'].includes(req.method);
+    requireValue(!changesState || (portal !== undefined && req.get('sec-fetch-site') !== 'cross-site'), 'Cross-site request blocked.', 403);
     req.portal = portal;
     next();
   });
-  app.use('/api', express.json({ limit: '32kb' }));
+  app.use('/api', express.json({ limit: '32kb', strict: true }));
 
   const accountInfo = `SELECT a.id, a.name, a.role, a.facility_id, a.village,
     f.name AS facility, f.block FROM account a LEFT JOIN facility f ON a.facility_id = f.id`;
@@ -94,7 +131,7 @@ export function createApp({
     const scope = patientScope[user.role];
     if (!scope) return [];
     const [where, params] = scope;
-    return all(`SELECT p.id, p.name, p.age, p.village, p.block, p.clinic_id, p.condition,
+    return all(`SELECT p.id, p.name, p.age, p.sex, p.village, p.block, p.clinic_id, p.condition,
       p.account_id IS NOT NULL AS has_account,
       f.name AS clinic FROM patient p JOIN facility f ON f.id = p.clinic_id
       WHERE ${where} ${id ? 'AND p.id = ?' : ''} ORDER BY p.name`, ...params(user), ...(id ? [id] : []));
@@ -105,6 +142,14 @@ export function createApp({
     const patient = patientsFor(user, id)[0];
     requireValue(patient, 'This patient record is unavailable to you.', 404);
     return patient;
+  }
+
+  /* Record of staff access to each patient record. Patients can read their own log. */
+  function logAccess(patientId, user, action, dedupeMinutes = 0) {
+    if (!staffRoles.has(user.role)) return;
+    if (dedupeMinutes && get('SELECT 1 FROM access_log WHERE patient_id = ? AND actor_id = ? AND action = ? AND at > ?',
+      patientId, user.id, action, new Date(Date.now() - dedupeMinutes * 60_000).toISOString())) return;
+    run('INSERT INTO access_log (patient_id, actor_id, action, at) VALUES (?, ?, ?, ?)', patientId, user.id, action, stamp());
   }
 
   function clinic(id, block) {
@@ -121,12 +166,15 @@ export function createApp({
       ) END AS queue_position FROM appointment a JOIN patient p ON a.patient_id = p.id
       JOIN facility f ON f.id = a.facility_id JOIN account u ON a.booked_by = u.id`;
   const labSelect = `SELECT l.id, l.patient_id, l.test, l.ordered_at, l.reason, l.result_value,
-      l.result_unit, l.result_day, l.result_note, l.published_at, f.name AS facility,
-      p.name AS patient_name FROM lab_order l JOIN facility f ON l.facility_id = f.id
-      JOIN patient p ON l.patient_id = p.id`;
-  const followupSelect = `SELECT f.*, p.name AS patient_name, p.village, d.name AS doctor_name,
+      l.result_unit, l.result_day, l.result_note, l.published_at, l.sample_id, l.collected_at,
+      l.critical_confirmed, l.acknowledged_at, f.name AS facility, p.name AS patient_name, p.age AS patient_age,
+      p.sex AS patient_sex, d.name AS doctor_name, t.name AS technician_name
+      FROM lab_order l JOIN facility f ON l.facility_id = f.id JOIN patient p ON l.patient_id = p.id
+      JOIN account d ON l.doctor_id = d.id LEFT JOIN account t ON l.technician_id = t.id`;
+  const followupSelect = `SELECT f.*, p.name AS patient_name, p.village, p.condition, d.name AS doctor_name,
       a.name AS anm_name FROM followup f JOIN patient p ON f.patient_id = p.id
       JOIN account d ON f.doctor_id = d.id JOIN account a ON f.anm_id = a.id`;
+  const medicationSelect = `SELECT m.*, a.name AS prescriber_name FROM medication m JOIN account a ON m.prescriber_id = a.id`;
 
   app.get('/api/session', (req, res) => {
     res.json({ user: sessionAccount(req) });
@@ -216,8 +264,8 @@ export function createApp({
     const day = today();
     const patients = patientsFor(user);
     if (user.role === 'lab') {
-      const labs = all(`${labSelect} WHERE l.facility_id = ? ORDER BY l.published_at IS NOT NULL, l.ordered_at DESC`, user.facility_id);
-      return res.json({ user, day, labs, testUnits: testTypes });
+      const labs = all(`${labSelect} WHERE l.facility_id = ? ORDER BY l.published_at IS NOT NULL, l.ordered_at DESC`, user.facility_id).map(withLab);
+      return res.json({ user, day, labs, testUnits: testTypes, tests });
     }
     const blocks = user.block ? [user.block] : [...new Set(patients.map((patient) => patient.block))];
     const facilities = blocks.length ? all(`SELECT id, name, type, block FROM facility
@@ -229,9 +277,9 @@ export function createApp({
       : patients.flatMap((p) => all(`${appointmentSelect} WHERE a.patient_id = ? AND a.day >= date(?, ?)
           ORDER BY a.day, a.time`, p.id, day, user.role === 'anm' ? '+0 days' : '-30 days'));
     const followups = user.role === 'doctor'
-      ? all(`${followupSelect} WHERE f.doctor_id = ? ORDER BY f.due_day, f.assigned_at`, user.id)
+      ? all(`${followupSelect} WHERE f.doctor_id = ? ORDER BY f.due_day, f.assigned_at`, user.id).map(withVisit)
       : user.role === 'anm'
-        ? all(`${followupSelect} WHERE f.anm_id = ? ORDER BY f.due_day, f.assigned_at`, user.id)
+        ? all(`${followupSelect} WHERE f.anm_id = ? ORDER BY f.due_day, f.assigned_at`, user.id).map(withVisit)
         : patients.flatMap((p) => all(`SELECT id, patient_id, due_day, status, visit_window FROM followup WHERE patient_id = ?
             ORDER BY due_day DESC`, p.id));
     const workers = user.role === 'doctor'
@@ -241,11 +289,15 @@ export function createApp({
     if (user.role === 'family') {
       return res.json({
         user, day, facilities, followups, workers,
-        patients: patients.map(({ condition: _condition, age: _age, has_account: _hasAccount, ...patient }) => patient),
+        patients: patients.map(({ condition: _c, age: _a, sex: _s, has_account: _h, ...patient }) => patient),
         appointments: appointments.map(({ reason: _reason, ...appointment }) => appointment),
       });
     }
-    return res.json({ user, day, patients, facilities, appointments, followups, workers });
+    const inbox = user.role === 'doctor'
+      ? all(`${labSelect} WHERE l.published_at IS NOT NULL AND l.acknowledged_at IS NULL AND d.facility_id = ?
+          ORDER BY l.published_at DESC`, user.facility_id).map(withLab)
+      : undefined;
+    return res.json({ user, day, patients, facilities, appointments, followups, workers, inbox });
   });
 
   app.get('/api/slots', (req, res) => {
@@ -267,9 +319,13 @@ export function createApp({
     const facility = clinic(body.clinicId, req.user.block);
     const name = text(body.name, 'the name', 90);
     const age = number(body.age, 'age', 0, 125, { integer: true });
+    const sex = body.sex ?? '';
+    requireValue(['F', 'M', 'O', ''].includes(sex), 'Choose a valid sex.');
+    const condition = text(body.condition, 'the main health concern', 120, true);
     const id = 'RC-' + newId().replaceAll('-', '').slice(0, 12).toUpperCase();
-    run(`INSERT INTO patient (id, name, age, village, block, clinic_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`, id, name, age, req.user.village, req.user.block, facility.id, stamp());
+    run(`INSERT INTO patient (id, name, age, village, block, clinic_id, created_at, sex, condition)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, name, age, req.user.village, req.user.block, facility.id, stamp(), sex, condition);
+    logAccess(id, req.user, 'Registered patient');
     res.status(201).json({ id, name });
   });
 
@@ -280,17 +336,26 @@ export function createApp({
     const visits = role === 'doctor' || role === 'patient'
       ? all('SELECT * FROM encounter WHERE patient_id = ? ORDER BY recorded_at DESC', patient.id)
       : [];
-    const results = all(`${labSelect} WHERE l.patient_id = ? AND l.published_at IS NOT NULL ORDER BY l.result_day DESC`, patient.id);
+    const results = all(`${labSelect} WHERE l.patient_id = ? AND l.published_at IS NOT NULL ORDER BY l.result_day DESC`, patient.id).map(withLab);
     const pendingLabOrders = role === 'doctor'
       ? all(`${labSelect} WHERE l.patient_id = ? AND l.published_at IS NULL ORDER BY l.ordered_at DESC`, patient.id)
       : [];
     const homeVisits = role === 'doctor'
-      ? all(`${followupSelect} WHERE f.patient_id = ? AND f.submitted_at IS NOT NULL ORDER BY f.visited_day DESC`, patient.id)
+      ? all(`${followupSelect} WHERE f.patient_id = ? AND f.submitted_at IS NOT NULL ORDER BY f.visited_day DESC`, patient.id).map(withVisit)
       : [];
     const family = role === 'patient'
       ? all(`SELECT a.id, a.name FROM family_access f JOIN account a ON f.account_id = a.id WHERE f.patient_id = ?`, patient.id)
       : [];
-    res.json({ patient, visits, results, homeVisits, family, pendingLabOrders });
+    const medications = all(`${medicationSelect} WHERE m.patient_id = ? ORDER BY m.status = 'active' DESC, m.end_day >= ? DESC, m.created_at DESC`,
+      patient.id, today());
+    const doses = role === 'anm' ? [] : all(`SELECT d.medication_id, d.day, d.slot, d.taken_at FROM medication_dose d
+      JOIN medication m ON d.medication_id = m.id WHERE m.patient_id = ? AND d.day >= ?`, patient.id, shiftDay(today(), -14));
+    const access = role === 'patient'
+      ? all(`SELECT l.id, l.action, l.at, a.name, a.role, f.name AS facility FROM access_log l JOIN account a ON l.actor_id = a.id
+          LEFT JOIN facility f ON a.facility_id = f.id WHERE l.patient_id = ? ORDER BY l.at DESC LIMIT 60`, patient.id)
+      : [];
+    logAccess(patient.id, req.user, 'Viewed record', 30);
+    res.json({ patient, visits, results, homeVisits, family, pendingLabOrders, medications, doses, access });
   });
 
   function issueSetupCode(req, res, role) {
@@ -321,7 +386,7 @@ export function createApp({
   app.put('/api/patients/:id/family', (req, res) => {
     allow(req.user, 'patient');
     const patient = patientFor(req.user, req.params.id);
-    const account = text(req.body?.account, 'the family account ID', 40).toLowerCase();
+    const account = text(req.body?.account, 'the family account ID', 60).toLowerCase();
     requireValue(get("SELECT id FROM account WHERE id = ? AND role = 'family'", account), 'Family account not found.', 404);
     run('INSERT OR IGNORE INTO family_access VALUES (?, ?)', patient.id, account);
     res.sendStatus(204);
@@ -403,8 +468,63 @@ export function createApp({
       }
       run('INSERT INTO encounter VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         id, patient.id, req.user.id, appointmentId, symptoms, assessment, plan, stamp());
+      logAccess(patient.id, req.user, 'Added clinic note');
     });
     res.status(201).json({ id });
+  });
+
+  app.post('/api/patients/:id/medications', (req, res) => {
+    allow(req.user, 'doctor');
+    const patient = patientFor(req.user, req.params.id);
+    const body = req.body ?? {};
+    const name = text(body.name, 'the medicine name', 80);
+    const dose = text(body.dose, 'the dose', 40);
+    requireValue(Object.hasOwn(doseSlots, body.frequency), 'Choose how often to take the medicine.');
+    const days = number(body.days, 'number of days', 1, 365, { integer: true });
+    const instructions = text(body.instructions, 'the instructions', 200, true);
+    const start = today();
+    const id = newId();
+    transaction(() => {
+      requireValue(!get(`SELECT id FROM medication WHERE patient_id = ? AND lower(name) = lower(?) AND status = 'active' AND end_day >= ?`,
+        patient.id, name, start), 'This medicine is already active for the patient. Stop it before changing the dose.', 409);
+      run(`INSERT INTO medication (id, patient_id, prescriber_id, name, dose, frequency, instructions, start_day, end_day, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, patient.id, req.user.id, name, dose, body.frequency, instructions,
+      start, shiftDay(start, days - 1), stamp());
+      logAccess(patient.id, req.user, 'Prescribed medicine');
+    });
+    res.status(201).json({ id });
+  });
+
+  app.post('/api/medications/:id/stop', (req, res) => {
+    allow(req.user, 'doctor');
+    const medication = get('SELECT * FROM medication WHERE id = ?', req.params.id);
+    requireValue(medication, 'Medicine not found.', 404);
+    patientFor(req.user, medication.patient_id);
+    const changed = run("UPDATE medication SET status = 'stopped', stopped_at = ? WHERE id = ? AND status = 'active'", stamp(), medication.id);
+    requireValue(changed.changes === 1, 'This medicine is already stopped.', 409);
+    logAccess(medication.patient_id, req.user, 'Stopped medicine');
+    res.sendStatus(204);
+  });
+
+  app.post('/api/medications/:id/doses', (req, res) => {
+    allow(req.user, 'patient');
+    const medication = get('SELECT * FROM medication WHERE id = ?', req.params.id);
+    requireValue(medication, 'Medicine not found.', 404);
+    patientFor(req.user, medication.patient_id);
+    const body = req.body ?? {};
+    const day = date(body.day, 'dose date');
+    const current = today();
+    requireValue(day <= current && day >= shiftDay(current, -2), 'You can update doses for today and the two days before.');
+    requireValue(doseSlots[medication.frequency].includes(body.slot), 'Choose a dose time for this medicine.');
+    const stoppedDay = medication.stopped_at ? clinicDay(medication.stopped_at) : null;
+    requireValue(day >= medication.start_day && day <= medication.end_day && (!stoppedDay || day < stoppedDay),
+      'This medicine was not prescribed for that day.', 409);
+    if (body.taken === true) {
+      run('INSERT OR IGNORE INTO medication_dose VALUES (?, ?, ?, ?)', medication.id, day, body.slot, stamp());
+    } else {
+      run('DELETE FROM medication_dose WHERE medication_id = ? AND day = ? AND slot = ?', medication.id, day, body.slot);
+    }
+    res.sendStatus(204);
   });
 
   app.post('/api/patients/:id/lab-orders', (req, res) => {
@@ -429,24 +549,62 @@ export function createApp({
 
   app.get('/api/labs', (req, res) => {
     allow(req.user, 'doctor');
-    res.json({ tests: testTypes, labs: all(`SELECT DISTINCT f.id, f.name FROM facility f
-      JOIN account a ON f.id = a.facility_id WHERE a.role = 'lab' AND f.block = ?`, req.user.block) });
+    res.json({ tests: testTypes, ranges: tests, labs: all(`SELECT DISTINCT f.id, f.name, f.type FROM facility f
+      JOIN account a ON f.id = a.facility_id WHERE a.role = 'lab' AND f.block = ? ORDER BY f.type, f.name`, req.user.block) });
+  });
+
+  app.post('/api/lab-orders/:id/collect', (req, res) => {
+    allow(req.user, 'lab');
+    const order = get('SELECT l.*, f.type FROM lab_order l JOIN facility f ON l.facility_id = f.id WHERE l.id = ? AND l.facility_id = ?',
+      req.params.id, req.user.facility_id);
+    requireValue(order, 'Test order not found at your lab.', 404);
+    const sampleId = transaction(() => {
+      requireValue(!order.collected_at, 'The sample is already recorded for this order.', 409);
+      const prefix = `${order.type}-${today().slice(2).replaceAll('-', '')}-`;
+      const used = all('SELECT sample_id FROM lab_order WHERE sample_id LIKE ?', prefix + '%')
+        .map((row) => Number(row.sample_id.slice(prefix.length))).filter(Number.isInteger);
+      const value = prefix + String(Math.max(0, ...used) + 1).padStart(3, '0');
+      const changed = run(`UPDATE lab_order SET sample_id = ?, collected_at = ?, collected_by = ?
+        WHERE id = ? AND collected_at IS NULL`, value, stamp(), req.user.id, order.id);
+      requireValue(changed.changes === 1, 'The sample is already recorded for this order.', 409);
+      logAccess(order.patient_id, req.user, 'Recorded lab sample');
+      return value;
+    });
+    res.status(201).json({ sampleId });
   });
 
   app.post('/api/lab-orders/:id/result', (req, res) => {
     allow(req.user, 'lab');
     const order = get('SELECT * FROM lab_order WHERE id = ? AND facility_id = ?', req.params.id, req.user.facility_id);
     requireValue(order, 'Test order not found at your lab.', 404);
+    requireValue(order.collected_at, 'Record the sample before publishing a result.', 409);
     const body = req.body ?? {};
-    const result = number(body.value, 'result', 0, 10000);
+    const result = number(body.value, 'result', 0, tests[order.test]?.max ?? 10000);
     const day = date(body.day, 'result date');
     const note = text(body.note, 'the result comments', 1200, true);
     requireValue(day >= clinicDay(order.ordered_at) && day <= today(),
       'Choose a result date between the order date and today.');
+    const critical = labLevel(order.test, result) === 'critical';
+    requireValue(!critical || body.criticalConfirmed === true,
+      'This is a critical value. Confirm that you re-checked it and informed the clinician.', 422);
     const changed = run(`UPDATE lab_order SET result_value = ?, result_unit = ?, result_day = ?,
-      result_note = ?, published_at = ?, technician_id = ? WHERE id = ? AND published_at IS NULL`,
-    result, testTypes[order.test], day, note, stamp(), req.user.id, order.id);
+      result_note = ?, published_at = ?, technician_id = ?, critical_confirmed = ? WHERE id = ? AND published_at IS NULL`,
+    result, testTypes[order.test], day, note, stamp(), req.user.id, Number(critical), order.id);
     requireValue(changed.changes === 1, 'This result has already been published.', 409);
+    logAccess(order.patient_id, req.user, 'Published lab result');
+    res.sendStatus(204);
+  });
+
+  app.post('/api/lab-orders/:id/acknowledge', (req, res) => {
+    allow(req.user, 'doctor');
+    const order = get(`SELECT l.* FROM lab_order l JOIN account d ON l.doctor_id = d.id
+      WHERE l.id = ? AND d.facility_id = ? AND l.published_at IS NOT NULL`, req.params.id, req.user.facility_id);
+    requireValue(order, 'Result not found for your clinic.', 404);
+    patientFor(req.user, order.patient_id);
+    const changed = run('UPDATE lab_order SET acknowledged_at = ?, acknowledged_by = ? WHERE id = ? AND acknowledged_at IS NULL',
+      stamp(), req.user.id, order.id);
+    requireValue(changed.changes === 1, 'This result is already marked as reviewed.', 409);
+    logAccess(order.patient_id, req.user, 'Reviewed lab result');
     res.sendStatus(204);
   });
 
@@ -467,11 +625,10 @@ export function createApp({
     requireValue(['once', 'daily', 'twice-daily'].includes(cadence), 'Choose a follow-up frequency.');
     const days = cadence === 'once' ? 1 : number(body.days, 'number of days', 1, 14, { integer: true });
     const windows = cadence === 'twice-daily' ? ['morning', 'afternoon'] : ['any-time'];
-    const start = new Date(day + 'T00:00:00.000Z');
     const ids = transaction(() => {
       const assigned = [];
       for (let offset = 0; offset < days; offset += 1) {
-        const due = new Date(+start + offset * 86_400_000).toISOString().slice(0, 10);
+        const due = shiftDay(day, offset);
         for (const window of windows) {
           const id = newId();
           run(`INSERT INTO followup (id, patient_id, doctor_id, anm_id, due_day, instructions, status, assigned_at, priority, visit_window)
@@ -490,21 +647,26 @@ export function createApp({
     const body = req.body ?? {};
     const observations = text(body.observations, 'the visit observations');
     const day = date(body.day, 'visit date');
-    const task = get('SELECT assigned_at, status FROM followup WHERE id = ? AND anm_id = ?', req.params.id, req.user.id);
+    const task = get('SELECT patient_id, assigned_at, status FROM followup WHERE id = ? AND anm_id = ?', req.params.id, req.user.id);
     requireValue(task?.status === 'due', 'This visit is unavailable or already submitted.', 409);
     requireValue(day >= clinicDay(task.assigned_at) && day <= today(),
       'Choose a visit date between the assigned date and today.');
     const glucose = number(body.glucose, 'glucose reading', 0, 2000, { optional: true });
     const glucoseType = glucose == null ? null : body.glucoseType;
     requireValue(glucose == null || ['Fasting', 'Random', 'Post-meal'].includes(glucoseType), 'Choose the glucose reading type.');
-    const systolic = number(body.systolic, 'systolic reading', 1, 400, { optional: true, integer: true });
-    const diastolic = number(body.diastolic, 'diastolic reading', 1, 400, { optional: true, integer: true });
+    const systolic = number(body.systolic, 'systolic reading', 40, 300, { optional: true, integer: true });
+    const diastolic = number(body.diastolic, 'diastolic reading', 20, 200, { optional: true, integer: true });
     requireValue((systolic == null) === (diastolic == null), 'Enter both blood pressure readings or leave both blank.');
+    requireValue(systolic == null || systolic > diastolic, 'The systolic reading should be higher than the diastolic reading.');
+    const adherence = body.adherence || null;
+    requireValue(adherence == null || adherenceValues.includes(adherence), 'Choose how the patient is taking medicines.');
     const changed = run(`UPDATE followup SET status = 'submitted', visited_day = ?, observations = ?, glucose = ?,
-      glucose_type = ?, systolic = ?, diastolic = ?, submitted_at = ? WHERE id = ? AND anm_id = ? AND status = 'due'`,
-    day, observations, glucose, glucoseType, systolic, diastolic, stamp(), req.params.id, req.user.id);
+      glucose_type = ?, systolic = ?, diastolic = ?, submitted_at = ?, adherence = ? WHERE id = ? AND anm_id = ? AND status = 'due'`,
+    day, observations, glucose, glucoseType, systolic, diastolic, stamp(), adherence, req.params.id, req.user.id);
     requireValue(changed.changes === 1, 'This visit is unavailable or already submitted.', 409);
-    res.sendStatus(204);
+    logAccess(task.patient_id, req.user, 'Recorded home visit');
+    const { level, signs } = homeVisitFlags({ glucose, glucoseType, systolic, diastolic });
+    res.json({ flag: level, dangerSigns: signs });
   });
 
   app.post('/api/followups/:id/review', (req, res) => {
@@ -540,25 +702,63 @@ export function createApp({
     const results = all(`${labSelect} WHERE l.patient_id = ? AND l.published_at IS NOT NULL ORDER BY l.result_day DESC`, patient.id);
     const homeVisits = all(`${followupSelect} WHERE f.patient_id = ? AND f.submitted_at IS NOT NULL
       ORDER BY f.visited_day DESC`, patient.id);
-    res.json(await brief({ question, visits, results, homeVisits }));
+    const medications = all(`${medicationSelect} WHERE m.patient_id = ? ORDER BY m.created_at DESC`, patient.id);
+    logAccess(patient.id, req.user, 'Asked the record brief', 30);
+    res.json(await brief({ question, visits, results, homeVisits, medications }));
+  });
+
+  /* Spoken summary of the patient's own medicines, results or next appointment (Amazon Polly). */
+  const speechUse = new Map();
+  app.get('/api/patients/:id/speech', async (req, res) => {
+    allow(req.user, 'patient');
+    const patient = patientFor(req.user, req.params.id);
+    const { topic } = req.query;
+    const lang = req.query.lang ?? 'hi';
+    requireValue(typeof topic === 'string' && Object.hasOwn(topics, topic) && typeof lang === 'string' && Object.hasOwn(voices, lang), 'Choose what to listen to.');
+    const day = today();
+    const used = speechUse.get(req.user.id);
+    const count = used?.day === day ? used.count : 0;
+    requireValue(count < speechDailyLimit, 'You have reached today’s listening limit. Please try again tomorrow.', 429);
+    speechUse.set(req.user.id, { day, count: count + 1 });
+    const record = {
+      patient, today: day,
+      medications: all('SELECT * FROM medication WHERE patient_id = ?', patient.id),
+      doses: all(`SELECT d.* FROM medication_dose d JOIN medication m ON d.medication_id = m.id WHERE m.patient_id = ? AND d.day = ?`, patient.id, day),
+      results: all(`${labSelect} WHERE l.patient_id = ? AND l.published_at IS NOT NULL`, patient.id),
+      appointment: get(`${appointmentSelect} WHERE a.patient_id = ? AND a.day >= ? AND a.status IN ('booked', 'checked-in', 'in-progress')
+        ORDER BY a.day, a.time LIMIT 1`, patient.id, day),
+    };
+    const text = speechScript(topic, record, lang);
+    let audio;
+    try {
+      audio = await speak(text, lang);
+    } catch (error) {
+      console.warn('Voice unavailable:', error.name);
+      throw Object.assign(new Error('The voice service is unavailable right now. You can read the text below.'), { status: 503, text });
+    }
+    res.json({ text, lang, audio: Buffer.from(audio).toString('base64') });
   });
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'This endpoint does not exist.' }));
   const frontend = resolve(staticDir);
   if (existsSync(resolve(frontend, 'index.html'))) {
+    app.use('/assets', express.static(resolve(frontend, 'assets'), { index: false, immutable: true, maxAge: '365d', fallthrough: false }));
     app.use(express.static(frontend, { index: false, maxAge: '1h' }));
-    app.get(/.*/, (_req, res) => res.sendFile(resolve(frontend, 'index.html')));
+    app.get(/.*/, (_req, res) => res.set('Cache-Control', 'no-cache').sendFile(resolve(frontend, 'index.html')));
   }
   app.use((error, _req, res, _next) => {
+    if (error.type === 'entity.parse.failed' || error.type === 'entity.too.large') {
+      return res.status(error.status ?? 400).json({ error: 'The request could not be read.' });
+    }
     if (error.message?.includes('UNIQUE constraint failed: appointment.')) {
       return res.status(409).json({ error: 'That slot is taken or the patient already has an active booking that day.' });
     }
     if (error.message?.includes('UNIQUE constraint failed: followup.')) {
       return res.status(409).json({ error: 'A home visit is already assigned for one of those dates and visit windows.' });
     }
-    const status = error.status >= 400 && error.status <= 499 ? error.status : 500;
+    const status = (error.status >= 400 && error.status <= 499) || error.status === 503 ? error.status : 500;
     if (status === 500) console.error(error);
-    return res.status(status).json({ error: status === 500 ? 'Unable to complete the request.' : error.message });
+    return res.status(status).json({ error: status === 500 ? 'Unable to complete the request.' : error.message, ...(error.text && { text: error.text }) });
   });
   return { app, db, store };
 }

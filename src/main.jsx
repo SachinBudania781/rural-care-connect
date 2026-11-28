@@ -2,11 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CheckCircle2 } from 'lucide-react';
 import '@fontsource-variable/inter';
-import { api, ErrorMessage, Hint, roles, Shell } from './shared';
+import '@fontsource-variable/noto-sans-devanagari';
+import '@fontsource-variable/noto-sans-bengali';
+import '@fontsource-variable/noto-sans-tamil';
+import { api, ErrorMessage, Hint, navCounts, roles, Shell } from './shared';
 import { AnmWorkspace, PatientWorkspace } from './people';
 import { DoctorWorkspace, LabWorkspace } from './clinician';
 import Login from './Login';
 import { currentPortal, portalForRole, portals } from './portals';
+import { LanguageProvider, translate as t, useLanguage } from './i18n';
 import './styles.css';
 
 function Workspace({ portal, user, leave, signOutError }) {
@@ -23,7 +27,7 @@ function Workspace({ portal, user, leave, signOutError }) {
       if (request !== requestId.current) return;
       if (next.user.id !== user.id) {
         setState(null);
-        throw new Error('This browser is signed into a different account. Sign in again to continue.');
+        throw new Error(t('This browser is signed into a different account. Sign in again to continue.'));
       }
       setState(next);
       setLoadError('');
@@ -67,17 +71,18 @@ function Workspace({ portal, user, leave, signOutError }) {
     await refresh();
   }
   const View = { patient: PatientWorkspace, family: PatientWorkspace, doctor: DoctorWorkspace, anm: AnmWorkspace, lab: LabWorkspace }[user.role];
-  return <Shell portal={portal} user={user} page={page} go={go} logout={leave}>
+  return <Shell portal={portal} user={user} page={page} go={go} logout={leave} counts={navCounts(user.role, state)}>
     <ErrorMessage>{loadError || signOutError}</ErrorMessage>
-    {state ? <View state={state} page={page} go={go} commit={commit} version={version} /> : !loadError && <Hint>Loading workspace…</Hint>}
+    {state ? <View state={state} page={page} go={go} commit={commit} version={version} /> : !loadError && <Hint>{t('Loading workspace…')}</Hint>}
     {notice && <div className={`toast toast-${notice.type}`} role={notice.type === 'error' ? 'alert' : 'status'}>
       {notice.type === 'success' && <CheckCircle2 size={19} aria-hidden />}<span>{notice.message}</span>
-      <button type="button" aria-label="Dismiss message" onClick={() => setNotice(null)}>×</button>
+      <button type="button" aria-label={t('Dismiss message')} onClick={() => setNotice(null)}>×</button>
     </div>}
   </Shell>;
 }
 
 function App({ portal }) {
+  useLanguage();
   const [user, setUser] = useState(null);
   const [booting, setBooting] = useState(true);
   const [error, setError] = useState('');
@@ -111,4 +116,4 @@ function App({ portal }) {
     : <Login portal={portal} signIn={enter} startupError={error} />;
 }
 
-createRoot(document.getElementById('root')).render(<App portal={currentPortal()} />);
+createRoot(document.getElementById('root')).render(<LanguageProvider><App portal={currentPortal()} /></LanguageProvider>);
