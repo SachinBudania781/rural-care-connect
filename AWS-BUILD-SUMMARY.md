@@ -20,8 +20,9 @@ The prototype runs in `us-east-1` on a Free Tier–eligible `t3.small` EC2 insta
 | Amazon EC2 | Runs the four apps, the shared API and the HTTPS reverse proxy on one Linux instance. IMDSv2 is required. |
 | Amazon EBS | Keeps the SQLite record database, its backups and the HTTPS certificates on an encrypted 16 GiB `gp3` volume. |
 | Amazon Bedrock | Amazon Nova Lite (`amazon.nova-lite-v1:0`) writes the doctor's record brief from one authorized patient's retrieved clinic notes, lab results, medicines and home visits. Every claim must cite those records, and daily requests are capped. When Bedrock is unavailable, the doctor still gets the matching records. |
+| Amazon Polly | The neural Hindi and Indian-English voice "Kajal" reads each patient's medicines, results and next appointment aloud, for patients who find reading hard. The server writes the sentences from fixed templates using only that patient's record, caches audio and caps daily use. |
 | AWS Systems Manager | Deploys new releases and runs maintenance commands without an inbound SSH port. |
-| AWS IAM | The instance role can read only its release object and invoke only the selected Bedrock model. |
+| AWS IAM | The instance role can read only its release object, invoke only the selected Bedrock model, and synthesize speech with Polly. |
 | Amazon S3 | Holds the private release archive used to initialize the instance at launch. |
 | AWS CloudFormation | Defines the instance, encrypted disk, stable IP address, security group (ports 80 and 443 only) and instance role (`deploy/aws.yaml`). |
 
@@ -29,6 +30,7 @@ The prototype runs in `us-east-1` on a Free Tier–eligible `t3.small` EC2 insta
 
 - **One small instance.** A block's PHC, CHC and sub-centres generate a few thousand records a month, which SQLite on EBS handles easily within the Free Tier.
 - **Light pages for weak networks.** The 3D art is SVG and CSS, not a 3D library, so the apps load quickly on low-cost phones.
+- **Built for India's languages.** The whole interface works in five languages, and Polly speaks Hindi for patients who cannot read comfortably.
 - **Bedrock only where it saves time.** The model summarizes one patient's record for a busy doctor. It never sees other patients and cannot add facts the records don't contain.
 
 ## Security

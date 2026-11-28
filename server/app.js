@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { clinicDay, clinicTimes, createStore, currentClinicTime, newId, shiftDay, stamp, testTypes, today } from './store.js';
 import { answerFromRecords } from './brief.js';
+import { speechScript, synthesize, topics, voices } from './speech.js';
 import { checkPassword, normalizeAccount, passwordCredential, validPassword } from './passwords.js';
 import { doseSlots, homeVisitFlags, labLevel, tests } from '../shared/clinical.js';
 
@@ -22,7 +23,7 @@ const adherenceValues = ['regular', 'missed', 'stopped'];
 /* Browser security policy. Scripts, styles, fonts and API calls may only come from this site. */
 const contentPolicy = [
   "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:", "font-src 'self'",
-  "connect-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+  "connect-src 'self'", "media-src 'self' blob:", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
   "manifest-src 'self'", "worker-src 'none'",
 ].join('; ');
 
@@ -69,6 +70,8 @@ export function createApp({
   trustProxy = false,
   staticDir = 'dist',
   brief = answerFromRecords,
+  speak = synthesize,
+  speechDailyLimit = Number(process.env.SPEECH_DAILY_LIMIT ?? 60),
 } = {}) {
   const store = createStore(databasePath, seedSampleData);
   const { db, get, all, run, transaction } = store;
@@ -704,6 +707,38 @@ export function createApp({
     res.json(await brief({ question, visits, results, homeVisits, medications }));
   });
 
+  /* Spoken summary of the patient's own medicines, results or next appointment (Amazon Polly). */
+  const speechUse = new Map();
+  app.get('/api/patients/:id/speech', async (req, res) => {
+    allow(req.user, 'patient');
+    const patient = patientFor(req.user, req.params.id);
+    const { topic } = req.query;
+    const lang = req.query.lang ?? 'hi';
+    requireValue(typeof topic === 'string' && Object.hasOwn(topics, topic) && typeof lang === 'string' && Object.hasOwn(voices, lang), 'Choose what to listen to.');
+    const day = today();
+    const used = speechUse.get(req.user.id);
+    const count = used?.day === day ? used.count : 0;
+    requireValue(count < speechDailyLimit, 'You have reached today’s listening limit. Please try again tomorrow.', 429);
+    speechUse.set(req.user.id, { day, count: count + 1 });
+    const record = {
+      patient, today: day,
+      medications: all('SELECT * FROM medication WHERE patient_id = ?', patient.id),
+      doses: all(`SELECT d.* FROM medication_dose d JOIN medication m ON d.medication_id = m.id WHERE m.patient_id = ? AND d.day = ?`, patient.id, day),
+      results: all(`${labSelect} WHERE l.patient_id = ? AND l.published_at IS NOT NULL`, patient.id),
+      appointment: get(`${appointmentSelect} WHERE a.patient_id = ? AND a.day >= ? AND a.status IN ('booked', 'checked-in', 'in-progress')
+        ORDER BY a.day, a.time LIMIT 1`, patient.id, day),
+    };
+    const text = speechScript(topic, record, lang);
+    let audio;
+    try {
+      audio = await speak(text, lang);
+    } catch (error) {
+      console.warn('Voice unavailable:', error.name);
+      throw Object.assign(new Error('The voice service is unavailable right now. You can read the text below.'), { status: 503, text });
+    }
+    res.json({ text, lang, audio: Buffer.from(audio).toString('base64') });
+  });
+
   app.use('/api', (_req, res) => res.status(404).json({ error: 'This endpoint does not exist.' }));
   const frontend = resolve(staticDir);
   if (existsSync(resolve(frontend, 'index.html'))) {
@@ -721,9 +756,9 @@ export function createApp({
     if (error.message?.includes('UNIQUE constraint failed: followup.')) {
       return res.status(409).json({ error: 'A home visit is already assigned for one of those dates and visit windows.' });
     }
-    const status = error.status >= 400 && error.status <= 499 ? error.status : 500;
+    const status = (error.status >= 400 && error.status <= 499) || error.status === 503 ? error.status : 500;
     if (status === 500) console.error(error);
-    return res.status(status).json({ error: status === 500 ? 'Unable to complete the request.' : error.message });
+    return res.status(status).json({ error: status === 500 ? 'Unable to complete the request.' : error.message, ...(error.text && { text: error.text }) });
   });
   return { app, db, store };
 }

@@ -24,6 +24,7 @@ const accountFor = { ANM: DEMO.anm, Doctor: DEMO.doctor, Lab: DEMO.lab, Patient:
 async function runJourney(browser, layout) {
   const { app, db, store } = createApp({
     databasePath: ':memory:', seedSampleData: true, brief: (input) => answerFromRecords(input, async () => null),
+    speak: async () => Buffer.from([0xff, 0xf3, 0x44, 0xc4]),
   });
   try {
     for (const account of Object.values(DEMO)) await setPassword(store, account, fixturePassword);
@@ -258,6 +259,17 @@ async function runJourney(browser, layout) {
     await button(patient, 'Privacy').click();
     await visibleText(patient, /Published lab result/);
     await shot(patient, 'patient-privacy');
+    await button(patient, 'Home').click();
+    await button(patient, 'Listen: Medicines').click();
+    await patient.getByText('Show what is said').click();
+    await visibleText(patient, /Metformin 500 मिलीग्राम/);
+    await patient.locator('.language-picker:visible select').selectOption('hi');
+    await patient.getByRole('button', { name: /दवाइयाँ/ }).first().waitFor();
+    await visibleText(patient, 'नमस्ते, Shanti');
+    await shot(patient, 'patient-hindi');
+    await patient.locator('.language-picker:visible select').selectOption('ta');
+    await visibleText(patient, 'வணக்கம், Shanti');
+    await patient.locator('.language-picker:visible select').selectOption('en');
     for (const currentPage of [anm, doctor, lab, patient, family, newPatient]) await fits(currentPage);
     assert.deepEqual(errors, []);
     console.log('Passed the full patient, family, ANM, doctor and lab journey on ' + layout.name + '.');

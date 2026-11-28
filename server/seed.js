@@ -4,11 +4,11 @@
  */
 
 export const DEMO = {
-  doctor: 'aws-demo-dr-4821',
-  anm: 'aws-demo-anm-3307',
-  lab: 'aws-demo-lab-5194',
-  patient: 'aws-demo-pt-1001',
-  family: 'aws-demo-fam-2026',
+  doctor: 'doctor',
+  anm: 'anm',
+  lab: 'lab',
+  patient: 'patient1001',
+  family: 'family',
 };
 
 const BLOCK = 'Kalyanpur Block';

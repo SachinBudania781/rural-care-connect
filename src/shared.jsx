@@ -2,6 +2,7 @@ import { cloneElement, lazy, Suspense, useEffect, useId, useState } from 'react'
 import { CalendarDays, ChevronRight, ClipboardList, FileText, FlaskConical, HeartPulse, House, LogOut, Pill, ShieldCheck, Stethoscope, UsersRound } from 'lucide-react';
 import { Aurora } from './Glass3D';
 import { currentPortal, portals } from './portals';
+import { currentLocale, LanguagePicker, translate as t } from './i18n';
 const TrendChart = lazy(() => import('./TrendChart'));
 
 export const roles = {
@@ -43,22 +44,27 @@ export async function api(path, method = 'GET', body) {
   const response = await fetch('/api' + path, config);
   if (response.status === 204) return null;
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(result.error || 'The request could not be completed.'), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(t(result.error || 'The request could not be completed.')), { status: response.status, text: result.text });
   return result;
 }
 
-const calendar = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+const calendars = new Map();
+function calendar() {
+  const locale = currentLocale();
+  if (!calendars.has(locale)) calendars.set(locale, new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }));
+  return calendars.get(locale);
+}
 const clinicCalendar = new Intl.DateTimeFormat('en-CA', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Kolkata' });
-export const displayDate = (value) => value ? calendar.format(new Date(value.length === 10 ? value + 'T00:00:00+05:30' : value)) : '—';
+export const displayDate = (value) => value ? calendar().format(new Date(value.length === 10 ? value + 'T00:00:00+05:30' : value)) : '—';
 export const clinicDay = (value) => clinicCalendar.format(new Date(value));
 export const initials = (name) => name.split(' ').filter(Boolean).slice(0, 2).map((word) => word[0]).join('');
 export const bookingLabels = { anm: 'Booked by ANM', patient: 'Self-booked', family: 'Booked by family', doctor: 'Booked by clinic' };
-export const visitWindow = (visit) => ({ morning: 'Morning', afternoon: 'Afternoon' })[visit.visit_window] ?? 'Any time';
+export const visitWindow = (visit) => t(({ morning: 'Morning', afternoon: 'Afternoon' })[visit.visit_window] ?? t('Any time'));
 const statusLabels = {
-  booked: 'Booked', 'checked-in': 'Checked in', 'in-progress': 'In consultation', completed: 'Completed',
-  cancelled: 'Cancelled', 'no-show': 'Did not attend', due: 'Due', overdue: 'Overdue', scheduled: 'Scheduled', submitted: 'Awaiting review',
-  reviewed: 'Clinician replied', pending: 'Pending', published: 'Published', 'awaiting-sample': 'Awaiting sample',
-  'in-testing': 'In testing', active: 'Active', stopped: 'Stopped', ended: 'Course ended',
+  booked: 'Booked', 'checked-in': t('Checked in'), 'in-progress': t('In consultation'), completed: 'Completed',
+  cancelled: 'Cancelled', 'no-show': t('Did not attend'), due: 'Due', overdue: 'Overdue', scheduled: 'Scheduled', submitted: 'Awaiting review',
+  reviewed: 'Clinician replied', pending: 'Pending', published: 'Published', 'awaiting-sample': t('Awaiting sample'),
+  'in-testing': t('In testing'), active: 'Active', stopped: 'Stopped', ended: 'Course ended',
 };
 export const activeBooking = (row) => ['booked', 'checked-in', 'in-progress'].includes(row.status);
 
@@ -108,15 +114,15 @@ export function PageHeading({ title, description, action }) {
   return <div className="page-heading"><div><h1>{title}</h1>{description && <p>{description}</p>}</div>{action}</div>;
 }
 
-export const Badge = ({ value }) => <span className={`badge badge-${value}`}>{statusLabels[value] || value}</span>;
-export const Priority = ({ visit }) => visit.priority === 'priority' ? <span className="badge badge-due">Priority</span> : null;
+export const Badge = ({ value }) => <span className={`badge badge-${value}`}>{t(statusLabels[value] || value)}</span>;
+export const Priority = ({ visit }) => visit.priority === 'priority' ? <span className="badge badge-due">{t('Priority')}</span> : null;
 
 const flagLabels = { normal: 'In range', borderline: 'Borderline', abnormal: 'Out of range', critical: 'Critical' };
 const patientFlagLabels = { normal: 'In range', borderline: 'Slightly outside range', abnormal: 'Outside range', critical: 'Needs attention' };
 export const flagRank = { critical: 0, abnormal: 1, borderline: 2, normal: 3 };
 export function Flag({ level, patient = false }) {
   if (!level) return null;
-  return <span className={`flag flag-${level}`}><i aria-hidden />{(patient ? patientFlagLabels : flagLabels)[level]}</span>;
+  return <span className={`flag flag-${level}`}><i aria-hidden />{t((patient ? patientFlagLabels : flagLabels)[level])}</span>;
 }
 
 export function Stats({ items }) {
@@ -158,7 +164,7 @@ export function ActionForm({ action, label, children, className = '', disabled =
   return <form onSubmit={submit} className={`form ${className}`}>
     {children}
     <ErrorMessage>{error}</ErrorMessage>
-    <div><button className="button primary" disabled={busy || disabled}>{busy ? 'Saving…' : label}</button></div>
+    <div><button className="button primary" disabled={busy || disabled}>{busy ? t('Saving…') : label}</button></div>
   </form>;
 }
 
@@ -182,7 +188,7 @@ export function BookingForm({ patient, facilities, day, assisted, onBooked }) {
     const search = new URLSearchParams({ patientId: patient.id, facilityId, day: chosenDay });
     return api('/slots?' + search);
   }, [patient.id, facilityId, chosenDay, entry, revision]);
-  return <ActionForm label={walkIn ? 'Add to today’s queue' : 'Book appointment'} disabled={!walkIn && !options.value?.slots.length} action={async (body, form) => {
+  return <ActionForm label={walkIn ? t('Add to today’s queue') : t('Book appointment')} disabled={!walkIn && !options.value?.slots.length} action={async (body, form) => {
     try {
       await api('/appointments', 'POST', { ...body, walkIn, patientId: patient.id, day: chosenDay, facilityId });
     } catch (error) {
@@ -191,45 +197,45 @@ export function BookingForm({ patient, facilities, day, assisted, onBooked }) {
     }
     form.elements.reason.value = '';
     revise((value) => value + 1);
-    await onBooked(walkIn ? 'Patient checked in.' : 'Appointment booked.');
+    await onBooked(walkIn ? t('Patient checked in.') : t('Appointment booked.'));
   }}>
-    {assisted && <SelectField label="Visit type" value={entry} onChange={(event) => setEntry(event.target.value)}>
-      <option value="appointment">Book an in-person appointment</option><option value="walk-in">Check in a walk-in today</option>
+    {assisted && <SelectField label={t('Visit type')} value={entry} onChange={(event) => setEntry(event.target.value)}>
+      <option value="appointment">{t('Book an in-person appointment')}</option><option value="walk-in">{t('Check in a walk-in today')}</option>
     </SelectField>}
     <div className="form-grid">
-      <SelectField label="Clinic" value={facilityId} required onChange={(event) => setFacility(event.target.value)}>
+      <SelectField label={t('Clinic')} value={facilityId} required onChange={(event) => setFacility(event.target.value)}>
         {facilities.map((facility) => <option key={facility.id} value={facility.id}>{facility.name}</option>)}
       </SelectField>
-      {!walkIn && <Field label="Date"><input type="date" value={chosenDay} min={day} required onChange={(event) => setDay(event.target.value)} /></Field>}
+      {!walkIn && <Field label={t('Date')}><input type="date" value={chosenDay} min={day} required onChange={(event) => setDay(event.target.value)} /></Field>}
     </div>
-    {!walkIn && <SelectField label="Available time" name="time" key={facilityId + chosenDay + revision} defaultValue="" required>
-      <option value="" disabled>{options.loading ? 'Finding available times…' : options.value?.slots.length ? 'Select a time' : 'Choose another date'}</option>
+    {!walkIn && <SelectField label={t('Available time')} name="time" key={facilityId + chosenDay + revision} defaultValue="" required>
+      <option value="" disabled>{options.loading ? t('Finding available times…') : options.value?.slots.length ? t('Select a time') : t('Choose another date')}</option>
       {options.value?.slots.map((slot) => <option key={slot}>{slot}</option>)}
     </SelectField>}
     <ErrorMessage>{options.error}</ErrorMessage>
-    <Field label="Reason for the visit"><input name="reason" required maxLength={150} placeholder="e.g. Routine follow-up" /></Field>
+    <Field label={t('Reason for the visit')}><input name="reason" required maxLength={150} placeholder={t('e.g. Routine follow-up')} /></Field>
   </ActionForm>;
 }
 
 export function Appointments({ items, onChange, day, staff = false }) {
-  if (!items.length) return <Empty>No appointments to show.</Empty>;
+  if (!items.length) return <Empty>{t('No appointments to show.')}</Empty>;
   return <div className="row-list">{items.map((item) => <div key={item.id} className="data-row appointment-row">
     <span className="small-icon"><CalendarDays size={17} aria-hidden /></span>
     <div className="row-text">
       <strong>{staff ? item.patient_name + ' · ' + item.facility : item.facility}</strong>
-      <span>{displayDate(item.day)} · {item.walk_in ? 'Walk-in' : item.time} · {bookingLabels[item.booking_role]}</span>
+      <span>{displayDate(item.day)} · {item.walk_in ? t('Walk-in') : item.time} · {t(bookingLabels[item.booking_role])}</span>
       {item.queue_position != null && <span>Queue position {item.queue_position}</span>}
     </div>
     <Badge value={item.status} />
     {onChange && item.status === 'booked' && item.day >= day && <div className="inline-actions">
-      {staff && item.day === day && <button className="button small" onClick={() => onChange(item.id, 'checked-in')}>Check in</button>}
-      <button className="button quiet small" onClick={() => onChange(item.id, 'cancelled')}>Cancel</button>
+      {staff && item.day === day && <button className="button small" onClick={() => onChange(item.id, 'checked-in')}>{t('Check in')}</button>}
+      <button className="button quiet small" onClick={() => onChange(item.id, 'cancelled')}>{t('Cancel')}</button>
     </div>}
   </div>)}</div>;
 }
 
 export function Results({ results, patient = false }) {
-  if (!results.length) return <Empty>No published results yet.</Empty>;
+  if (!results.length) return <Empty>{t('No published results yet.')}</Empty>;
   const groups = new Map();
   for (const result of results) {
     const label = result.test + ' · ' + result.result_unit;
@@ -242,10 +248,10 @@ export function Results({ results, patient = false }) {
     const data = sorted.map((result) => ({ day: displayDate(result.result_day), value: result.result_value }));
     return <div className={`result-group tone-${latest.flag ?? 'none'}`} key={label}>
       <div className="result-top">
-        <div><h3>{latest.test}</h3>{latest.range && <p className="range">Usual range: {latest.range}</p>}</div>
+        <div><h3>{t(latest.test)}</h3>{latest.range && <p className="range">{t('Usual range: {range}', { range: latest.range })}</p>}</div>
         <div className="result-value"><strong>{latest.result_value} <small>{latest.result_unit}</small></strong><Flag level={latest.flag} patient={patient} /></div>
       </div>
-      {data.length > 1 && <Suspense fallback={<p className="muted">Loading trend…</p>}>
+      {data.length > 1 && <Suspense fallback={<p className="muted">{t('Loading trend…')}</p>}>
         <TrendChart data={data} label={label} unit={latest.result_unit} test={latest.test} />
       </Suspense>}
       {sorted.slice().reverse().map((result) => <details className="record" id={`lab-${result.id}`} key={result.id}>
@@ -267,23 +273,24 @@ export function Shell({ portal, user, page, go, logout, counts = {}, children })
   };
   return <div className={`workspace portal-${portal}`}>
     <Aurora />
-    <a className="skip-link" href="#main">Skip to main content</a>
+    <a className="skip-link" href="#main">{t('Skip to main content')}</a>
     <aside className="sidebar">
       <Brand app={app} onClick={returnHome} />
-      <div className="profile"><span className="avatar">{initials(user.name)}</span><div><strong>{user.name}</strong><span>{user.facility || role.name + ' workspace'}</span></div></div>
-      <nav className="side-nav" aria-label={role.name + ' navigation'}>
+      <div className="profile"><span className="avatar">{initials(user.name)}</span><div><strong>{user.name}</strong><span>{user.facility || t('{role} workspace', { role: t(role.name) })}</span></div></div>
+      <nav className="side-nav" aria-label={t('{role} navigation', { role: t(role.name) })}>
         {role.pages.map(([id, label, Icon]) => <button key={id} type="button" aria-current={page === id ? 'page' : undefined} onClick={() => go(id)}>
-          <Icon size={18} aria-hidden /><span>{label}</span>
-          {counts[id] > 0 && <b className="nav-count" aria-label={counts[id] + ' need attention'}>{counts[id]}</b>}
+          <Icon size={18} aria-hidden /><span>{t(label)}</span>
+          {counts[id] > 0 && <b className="nav-count" aria-label={t('{n} need attention', { n: counts[id] })}>{counts[id]}</b>}
         </button>)}
       </nav>
-      <button className="button quiet switch-desktop" onClick={logout}><LogOut size={17} aria-hidden /> Sign out</button>
+      <LanguagePicker className="switch-desktop-lang" />
+      <button className="button quiet switch-desktop" onClick={logout}><LogOut size={17} aria-hidden /> {t('Sign out')}</button>
     </aside>
     <div className="main-area">
       <header className="topbar">
         <Brand app={app} onClick={returnHome} />
-        <div className="breadcrumb"><RoleIcon size={16} aria-hidden /> {role.name} <span> / </span><strong>{role.pages.find(([id]) => id === page)?.[1]}</strong></div>
-        <div className="top-actions"><button type="button" className="button quiet switch-mobile" onClick={logout} aria-label="Sign out"><LogOut size={18} aria-hidden /></button></div>
+        <div className="breadcrumb"><RoleIcon size={16} aria-hidden /> {t(role.name)} <span> / </span><strong>{t(role.pages.find(([id]) => id === page)?.[1] ?? '')}</strong></div>
+        <div className="top-actions"><LanguagePicker className="switch-mobile-lang" /><button type="button" className="button quiet switch-mobile" onClick={logout} aria-label={t('Sign out')}><LogOut size={18} aria-hidden /></button></div>
       </header>
       <main id="main" className="content">{children}</main>
     </div>

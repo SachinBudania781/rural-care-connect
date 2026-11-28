@@ -1,5 +1,5 @@
 :root {
-  --ob-font: "Inter Variable", "Inter", system-ui, sans-serif;
+  --ob-font: "Inter Variable", "Inter", "Noto Sans Devanagari Variable", "Noto Sans Bengali Variable", "Noto Sans Tamil Variable", system-ui, sans-serif;
   font-family: var(--ob-font);
   color: #161a24;
   background: #f2f4f8;
@@ -370,6 +370,40 @@ button.data-row:has(.row-chevron) { padding-right: 32px; }
 .report-note { font-size: 14px; }
 .print-report footer { font-size: 12px; color: var(--muted); }
 
+/* ---------- Patient voice ---------- */
+.voice-bar { display: grid; gap: 12px; padding: 16px 18px; border-radius: 24px; border: 1px solid var(--au-stroke); backdrop-filter: blur(18px);
+  background: linear-gradient(120deg, rgba(255, 255, 255, .86), color-mix(in srgb, var(--accent-soft) 75%, white));
+  box-shadow: 0 14px 34px -20px color-mix(in srgb, var(--accent-dark) 60%, transparent), inset 0 1px 0 #fff; }
+.voice-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.voice-head > div:not(.segmented) { display: grid; flex: 1 1 14rem; }
+.voice-head strong { font-size: 16px; }
+.voice-head span { font-size: 13px; color: var(--muted); }
+.voice-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 14px; color: #fff;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 80%, white), var(--accent-dark)); box-shadow: 0 8px 18px -8px var(--accent-dark); }
+.voice-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.voice-chip { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 8px 14px; border-radius: 999px; border: 1px solid #fff;
+  background: rgba(255, 255, 255, .9); color: var(--accent-dark); font-weight: 650; font-size: 14px; box-shadow: var(--au-shadow); }
+.voice-chip:hover:not(:disabled) { background: #fff; }
+.voice-chip.active { color: #fff; background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, white), var(--accent-dark)); }
+.spinner { width: 15px; height: 15px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.voice-text summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--accent-dark); }
+.voice-text p { margin-top: 6px; font-size: 14.5px; line-height: 1.6; color: var(--secondary); }
+
+/* ---------- Language picker ---------- */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.language-picker { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px 0 10px; min-height: 38px; border-radius: 12px;
+  background: rgba(255, 255, 255, .78); border: 1px solid rgba(15, 23, 42, .08); color: var(--accent-dark, #1d4fd6); box-shadow: var(--au-shadow); }
+.language-picker select { border: 0; background: transparent; font-size: 14px; font-weight: 600; color: var(--ink, #161a24); padding: 6px 2px; min-height: 36px; cursor: pointer; }
+.language-picker:focus-within { box-shadow: 0 0 0 3px var(--accent-ring); }
+.language-picker select:focus-visible { outline: none; }
+.switch-desktop-lang { margin-top: auto; margin-bottom: 8px; }
+.switch-desktop-lang + .switch-desktop { margin-top: 0; }
+.switch-mobile-lang { display: none; }
+.login-lang { margin-left: auto; font-size: 14px; letter-spacing: 0; }
+.login-lang-card { display: none; margin-left: auto; }
+@media (max-width: 900px) { .login-lang-card { display: inline-flex; } }
+
 /* ---------- Responsive ---------- */
 @media (max-width: 1180px) {
   .sidebar { width: 217px; }
@@ -380,7 +414,9 @@ button.data-row:has(.row-chevron) { padding-right: 32px; }
 }
 @media (max-width: 880px) {
   .sidebar { inset: auto 0 0 0; width: auto; padding: 5px 7px calc(5px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; max-height: 78px; }
-  .sidebar > .brand, .profile, .switch-desktop { display: none; }
+  .sidebar > .brand, .profile, .switch-desktop, .switch-desktop-lang { display: none; }
+  .switch-mobile-lang { display: inline-flex; min-height: 34px; }
+  .switch-mobile-lang select { font-size: 13px; min-height: 32px; }
   .switch-mobile { display: inline-flex; padding: 6px 8px; min-height: 36px; }
   .side-nav { display: flex; justify-content: center; gap: 2px; overflow: auto; }
   .side-nav button { flex: 1; max-width: 150px; min-width: 0; min-height: 50px; padding: 3px; flex-direction: column; text-align: center; justify-content: center; gap: 2px; line-height: 1.2; font-size: 12px; }

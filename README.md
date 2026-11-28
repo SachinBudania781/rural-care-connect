@@ -9,6 +9,8 @@ GaonPulse connects clinic appointments, lab results, medicines and home visits f
 | GaonPulse Clinic | `/doctor` | Doctors run the OPD queue, see critical results and danger signs first, review results, prescribe, order tests, assign home visits and ask the record brief (Amazon Bedrock). |
 | GaonPulse Lab | `/lab` | Lab staff record samples with sample IDs, publish results with automatic flags, confirm critical values and print reports. |
 
+All four apps work in English, हिन्दी, मराठी, বাংলা and தமிழ் (switch from the sidebar or the sign-in screen). Patients can also listen to their medicines, results and next visit in Hindi or English, voiced by Amazon Polly.
+
 All patient data in this repository is fictional.
 
 ## Demo accounts
@@ -17,11 +19,11 @@ All patient data in this repository is fictional.
 
 | App | Account ID | Person |
 | --- | --- | --- |
-| Care (patient) | `aws-demo-pt-1001` | Shanti Devi |
-| Care (family) | `aws-demo-fam-2026` | Asha Devi |
-| Field | `aws-demo-anm-3307` | Sunita Devi, Rampur |
-| Clinic | `aws-demo-dr-4821` | Dr. Neha Sharma, Kalyanpur PHC |
-| Lab | `aws-demo-lab-5194` | Ravi Kumar, Kalyanpur CHC |
+| Care (patient) | `patient1001` | Shanti Devi |
+| Care (family) | `family` | Asha Devi |
+| Field | `anm` | Sunita Devi, Rampur |
+| Clinic | `doctor` | Dr. Neha Sharma, Kalyanpur PHC |
+| Lab | `lab` | Ravi Kumar, Kalyanpur CHC |
 
 Accounts are created without passwords. The live demo's password is shared privately with the judges and is not stored in this repository.
 
@@ -40,13 +42,13 @@ Copy `.env.example` to `.env` before starting. The default SQLite file is `data/
 
 ```powershell
 $carePassword = Read-Host 'New account password' -AsSecureString
-[Net.NetworkCredential]::new('', $carePassword).Password | npm run account:password -- aws-demo-dr-4821
+[Net.NetworkCredential]::new('', $carePassword).Password | npm run account:password -- doctor
 ```
 
 To set one password for several accounts without sending it to a server, hash it locally and import only the hashes:
 
 ```sh
-npm run account:hash -- aws-demo-dr-4821 aws-demo-anm-3307 < password.txt > hashes.json
+npm run account:hash -- doctor anm < password.txt > hashes.json
 npm run account:import < hashes.json
 ```
 
@@ -60,7 +62,7 @@ Open [the local app](http://127.0.0.1:8787). For development, run `npm run dev:a
 2. **Clinic → Today's OPD.** The Needs attention panel lists critical lab values and danger signs first. Open Shanti Devi from the queue: the vitals strip shows her latest HbA1c, glucose and hemoglobin with flags. Use **Medicines** to prescribe, **Order test** to send an HbA1c order, and **Brief** to ask what changed.
 3. **Lab → Worklist.** Record the sample (a sample ID is issued), enter the result and publish. A critical value asks the technician to confirm they re-checked it and informed the doctor.
 4. **Clinic → Results.** Review the new result and mark it reviewed.
-5. **Care.** Shanti sees her health card, her place in the queue, today's medicines to tick off, results against the usual range, and in **Privacy** every time staff opened her record.
+5. **Care.** Shanti taps **Listen in Hindi** to hear today's medicines. She sees her health card, her place in the queue, today's medicines to tick off, results against the usual range, and in **Privacy** every time staff opened her record.
 
 ## Security
 

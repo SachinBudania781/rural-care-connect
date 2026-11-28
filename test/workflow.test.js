@@ -16,6 +16,7 @@ const portalFor = { anm: 'anm', doctor: 'doctor', lab: 'lab', patient: 'patient'
 async function fixture(t) {
   const { app, db, store } = createApp({
     databasePath: ':memory:', seedSampleData: true, brief: (input) => answerFromRecords(input, async () => null),
+    speak: async (text, lang) => Buffer.from(`${lang}:${text.length}`), speechDailyLimit: 5,
   });
   for (const id of Object.values(DEMO)) await setPassword(store, id, testPassword);
   const server = app.listen(0, '127.0.0.1');
@@ -216,7 +217,7 @@ test('password sign-in verifies portal, rejects previous shortcuts, and revokes 
   await guest('/session/demo', 'POST', { account: DEMO.doctor }, 401);
   await guest('/session', 'POST', { account: DEMO.doctor, password: 'wrong-password', portal: 'doctor' }, 401);
   await labGuest('/session', 'POST', { account: DEMO.doctor, password: testPassword, portal: 'lab' }, 401);
-  await guest('/session', 'POST', { account: 'doctor', password: testPassword, portal: 'doctor' }, 401);
+  await guest('/session', 'POST', { account: 'aws-demo-dr-4821', password: testPassword, portal: 'doctor' }, 401);
   await guest('/session', 'POST', { account: 'staff-dr-priya-2290', password: testPassword, portal: 'doctor' }, 401);
   assert.equal((await guest('/session')).user, null);
   const doctor = await signedIn(actor, 'doctor');
@@ -352,4 +353,25 @@ test('patient records, bookings and credentials survive reopening, and a demo re
   } finally {
     reopened.db.close();
   }
+});
+
+test('patients can listen to their own medicines, results and appointment in Hindi or English', async (t) => {
+  const { actor } = await fixture(t);
+  const [patient, doctor, family] = await Promise.all(['patient', 'doctor', 'family'].map((role) => signedIn(actor, role)));
+  const medicines = await patient('/patients/RC-1001/speech?topic=medicines&lang=hi');
+  assert.match(medicines.text, /नमस्ते Shanti जी/);
+  assert.match(medicines.text, /Metformin 500 मिलीग्राम, खाने के बाद/);
+  assert.equal(Buffer.from(medicines.audio, 'base64').toString(), `hi:${medicines.text.length}`);
+  const results = await patient('/patients/RC-1001/speech?topic=results&lang=en');
+  assert.match(results.text, /your H B A 1 C was 7.8 percent\. This is outside the usual range\./);
+  const appointment = await patient('/patients/RC-1001/speech?topic=appointment&lang=hi');
+  assert.match(appointment.text, /Kalyanpur PHC में है/);
+  await patient('/patients/RC-1001/speech?topic=anything&lang=hi', 'GET', undefined, 400);
+  await patient('/patients/RC-1001/speech?topic=results&lang=fr', 'GET', undefined, 400);
+  await patient('/patients/RC-1002/speech?topic=results&lang=hi', 'GET', undefined, 404);
+  await doctor('/patients/RC-1001/speech?topic=results&lang=hi', 'GET', undefined, 403);
+  await family('/patients/RC-1001/speech?topic=results&lang=hi', 'GET', undefined, 403);
+  await patient('/patients/RC-1001/speech?topic=results&lang=hi');
+  await patient('/patients/RC-1001/speech?topic=medicines&lang=en');
+  await patient('/patients/RC-1001/speech?topic=medicines&lang=en', 'GET', undefined, 429);
 });
