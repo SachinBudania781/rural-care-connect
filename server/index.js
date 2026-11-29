@@ -7,6 +7,7 @@ const { app } = createApp({
   seedSampleData: process.env.SEED_SAMPLE_DATA === 'true',
   secureCookie: process.env.COOKIE_SECURE === 'true',
   trustProxy: process.env.TRUST_PROXY === '1' ? 1 : false,
+  warmBriefs: process.env.WARM_BRIEFS === 'true',
 });
 
 app.listen(port, host, () => console.log(`GaonPulse is listening on http://${host}:${port}`));

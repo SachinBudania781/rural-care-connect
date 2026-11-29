@@ -17,17 +17,25 @@ const sexShort = { F: 'F', M: 'M', O: 'O' };
 
 function RecordBrief({ patientId, openSource }) {
   const [answer, setAnswer] = useState(null);
+  const [waiting, setWaiting] = useState(false);
   return <div className="stack compact">
     <ActionForm label={t('Ask the record')} action={async ({ question }) => {
       setAnswer(null);
-      setAnswer(await api('/patients/' + patientId + '/brief', 'POST', { question }));
+      setWaiting(true);
+      try {
+        setAnswer(await api('/patients/' + patientId + '/brief', 'POST', { question }));
+      } finally {
+        setWaiting(false);
+      }
     }}>
       <Field label={t('Question about this patient’s record')}><textarea name="question" defaultValue={defaultQuestion} required maxLength={380} rows="3" /></Field>
     </ActionForm>
+    {waiting && <p className="brief-waiting" role="status"><span className="spinner" aria-hidden />{t('Reading the record and writing the brief. A new question can take up to 30 seconds.')}</p>}
     {answer && <div className="brief-result" aria-live="polite">
       <div className="brief-head"><Sparkles size={18} aria-hidden />
-        <div><h3>{answer.mode === 'bedrock' ? t('AI brief') : t('Matching records')}</h3>
-          <p>{answer.mode === 'bedrock' ? t('Written by Amazon Nova on Amazon Bedrock, using only the records cited below.')
+        <div><h3>{answer.mode === 'source-search' ? t('Matching records') : t('AI brief')}</h3>
+          <p>{answer.mode === 'bedrock' ? t('Written by {model} on Amazon Bedrock, using only the records cited below.', { model: answer.model })
+            : answer.mode === 'local' ? t('Written by {model}, an open-source model running on our AWS EC2 server, using only the records cited below.', { model: answer.model })
             : t('The AI summary is unavailable right now, so these are the records that match your question.')}</p></div>
       </div>
       {answer.claims.length > 0 && <ul className="brief-claims">{answer.claims.map((claim, index) => <li key={index}>
@@ -38,7 +46,7 @@ function RecordBrief({ patientId, openSource }) {
       </li>)}</ul>}
       {answer.missing && <Hint>{t(answer.missing)}</Hint>}
       {answer.sources.length > 0 && <div className="source-list">
-        <h3>{answer.mode === 'bedrock' ? t('Retrieved records') : t('Records found')}</h3>
+        <h3>{answer.mode === 'source-search' ? t('Records found') : t('Retrieved records')}</h3>
         {answer.sources.map((source) => <details key={source.id} className="record">
           <summary>{source.label} · {displayDate(source.day)}</summary>
           <p>{source.excerpt}</p>{!source.id.startsWith('med-') && <button className="button quiet small" type="button" onClick={() => openSource(source.id)}>{t('Open original record')}</button>}

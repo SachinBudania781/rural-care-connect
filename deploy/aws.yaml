@@ -8,8 +8,9 @@ Parameters:
     Type: AWS::EC2::Subnet::Id
   InstanceType:
     Type: String
-    AllowedValues: [t3.micro, t3.small, t3a.micro, t3a.small]
-    Default: t3.small
+    Description: m7i-flex.large (8 GiB) runs the open-source brief model; t3.small is enough without it.
+    AllowedValues: [t3.micro, t3.small, t3a.micro, t3a.small, c7i-flex.large, m7i-flex.large]
+    Default: m7i-flex.large
   AmiId:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64

@@ -4,7 +4,7 @@ GaonPulse connects clinic appointments, lab results, medicines and ANM home visi
 
 ## Live apps
 
-The prototype runs in `us-east-1` on a Free Tier–eligible `t3.small` EC2 instance.
+The prototype runs in `us-east-1` on a Free Tier–eligible `m7i-flex.large` EC2 instance (2 vCPU, 8 GiB).
 
 | App | Live entry point |
 | --- | --- |
@@ -17,9 +17,9 @@ The prototype runs in `us-east-1` on a Free Tier–eligible `t3.small` EC2 insta
 
 | AWS service | Role in the build |
 | --- | --- |
-| Amazon EC2 | Runs the four apps, the shared API and the HTTPS reverse proxy on one Linux instance. IMDSv2 is required. |
+| Amazon EC2 | Runs the four apps, the shared API, the HTTPS reverse proxy and the fallback language model (Qwen3 1.7B served by llama.cpp, reachable only inside the instance) on one Linux instance. IMDSv2 is required. |
 | Amazon EBS | Keeps the SQLite record database, its backups and the HTTPS certificates on an encrypted 16 GiB `gp3` volume. |
-| Amazon Bedrock | Amazon Nova Lite (`amazon.nova-lite-v1:0`) writes the doctor's record brief from one authorized patient's retrieved clinic notes, lab results, medicines and home visits. Every claim must cite those records, and daily requests are capped. When Bedrock is unavailable, the doctor still gets the matching records. |
+| Amazon Bedrock | Primary model for the doctor's record brief: Amazon Nova Lite (`amazon.nova-lite-v1:0`) summarizes one authorized patient's retrieved clinic notes, lab results, medicines and home visits. Every claim must cite those records, and daily requests are capped. If Bedrock refuses a request, the brief falls back to the open-source model on EC2 and retries Bedrock every 10 minutes. |
 | Amazon Polly | The neural Hindi and Indian-English voice "Kajal" reads each patient's medicines, results and next appointment aloud, for patients who find reading hard. The server writes the sentences from fixed templates using only that patient's record, caches audio and caps daily use. |
 | AWS Systems Manager | Deploys new releases and runs maintenance commands without an inbound SSH port. |
 | AWS IAM | The instance role can read only its release object, invoke only the selected Bedrock model, and synthesize speech with Polly. |
@@ -31,6 +31,7 @@ The prototype runs in `us-east-1` on a Free Tier–eligible `t3.small` EC2 insta
 - **One small instance.** A block's PHC, CHC and sub-centres generate a few thousand records a month, which SQLite on EBS handles easily within the Free Tier.
 - **Light pages for weak networks.** The 3D art is SVG and CSS, not a 3D library, so the apps load quickly on low-cost phones.
 - **Built for India's languages.** The whole interface works in five languages, and Polly speaks Hindi for patients who cannot read comfortably.
+- **A model fallback, not a dead end.** Bedrock is the production path. Because AWS holds Bedrock on new accounts, the same cited-brief feature runs on a small open-source model inside the instance until access is granted, and the same citation check applies to both.
 - **Bedrock only where it saves time.** The model summarizes one patient's record for a busy doctor. It never sees other patients and cannot add facts the records don't contain.
 
 ## Security
@@ -45,6 +46,6 @@ Passwords are scrypt hashes, and the demo password was hashed off the server, so
 | Security headers and cross-site protection | Passed on the live site: CSP without inline code, HSTS, `X-Frame-Options: DENY`, `no-referrer`; a state-changing request without the app header returns 403. |
 | Full journey (registration, family booking, OPD, prescription, lab sample and critical result, results review, home visit danger sign, record brief, access log) | Passed in automated browser tests at laptop and phone sizes, and in 14 API tests. |
 | Dependency audit | `npm audit`: 0 vulnerabilities. |
-| Doctor's record brief with Bedrock | The integration and instance permissions are in place. Bedrock currently returns `Operation not allowed` for every model because the new AWS account is awaiting Bedrock enablement, which AWS Support enables through a free Account and billing request. Until then, the doctor gets the matching cited records. [AWS Bedrock troubleshooting](https://repost.aws/knowledge-center/bedrock-invokemodel-api-error) |
+| Doctor's record brief | Works on the live site with the open-source fallback (Qwen3 1.7B on EC2): a new question takes about 20–30 seconds; briefs for today's patients are prepared in the background and appear instantly. Bedrock is integrated with IAM in place, but AWS has not yet enabled it on this new account ("Operation not allowed"; access request auto-declined citing account history). The app switches to Nova Lite automatically once AWS enables it. |
 
 Techfest requires the live AWS prototype URL to remain accessible through Demo Day. [Campus to Cloud Hackathon rules](https://techfest.org/competitions/aws)

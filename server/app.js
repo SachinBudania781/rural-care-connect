@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { clinicDay, clinicTimes, createStore, currentClinicTime, newId, shiftDay, stamp, testTypes, today } from './store.js';
-import { answerFromRecords } from './brief.js';
+import { answerFromRecords, defaultBriefQuestion } from './brief.js';
 import { speechScript, synthesize, topics, voices } from './speech.js';
 import { checkPassword, normalizeAccount, passwordCredential, validPassword } from './passwords.js';
 import { doseSlots, homeVisitFlags, labLevel, tests } from '../shared/clinical.js';
@@ -72,6 +72,7 @@ export function createApp({
   brief = answerFromRecords,
   speak = synthesize,
   speechDailyLimit = Number(process.env.SPEECH_DAILY_LIMIT ?? 60),
+  warmBriefs = false,
 } = {}) {
   const store = createStore(databasePath, seedSampleData);
   const { db, get, all, run, transaction } = store;
@@ -738,6 +739,31 @@ export function createApp({
     }
     res.json({ text, lang, audio: Buffer.from(audio).toString('base64') });
   });
+
+  /* Prepare the default brief in the background for today's OPD patients and pending home reviews,
+     so the doctor sees it immediately. Runs one patient at a time to keep the server responsive. */
+  async function prepareBriefs() {
+    const ids = all(`SELECT DISTINCT patient_id FROM (
+      SELECT patient_id FROM appointment WHERE day = ? AND status NOT IN ('cancelled', 'no-show')
+      UNION ALL SELECT patient_id FROM followup WHERE status = 'submitted')`, today()).map((row) => row.patient_id);
+    for (const id of ids) {
+      try {
+        await brief({
+          question: defaultBriefQuestion,
+          visits: all('SELECT * FROM encounter WHERE patient_id = ? ORDER BY recorded_at DESC', id),
+          results: all(`${labSelect} WHERE l.patient_id = ? AND l.published_at IS NOT NULL ORDER BY l.result_day DESC`, id),
+          homeVisits: all(`${followupSelect} WHERE f.patient_id = ? AND f.submitted_at IS NOT NULL ORDER BY f.visited_day DESC`, id),
+          medications: all(`${medicationSelect} WHERE m.patient_id = ? ORDER BY m.created_at DESC`, id),
+        });
+      } catch (error) {
+        console.warn('Brief preparation skipped:', error.name);
+      }
+    }
+  }
+  if (warmBriefs) {
+    setTimeout(prepareBriefs, 15_000).unref();
+    setInterval(prepareBriefs, 30 * 60 * 1000).unref();
+  }
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'This endpoint does not exist.' }));
   const frontend = resolve(staticDir);

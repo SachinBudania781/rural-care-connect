@@ -88,6 +88,6 @@ The demo runs on one Linux EC2 instance with Docker. Caddy serves HTTPS. SQLite 
 3. Build the image from this repository and start it with `SEED_SAMPLE_DATA=true`, `COOKIE_SECURE=true`, `TRUST_PROXY=1`, `AWS_REGION` and `BEDROCK_MODEL_ID`.
 4. Import password hashes with `node server/import-credentials.js` inside the app container.
 
-When Bedrock is unavailable, the doctor still sees the ranked source records. The default daily cap is 80 model requests per app instance (`BEDROCK_DAILY_LIMIT`).
+When Bedrock is unavailable, the brief falls back to an open-source model on the same instance: run `ghcr.io/ggml-org/llama.cpp:server` with a GGUF model (the demo uses Qwen3 1.7B Q4_K_M) on the app's Docker network and set `LOCAL_MODEL_URL`, `LOCAL_MODEL_LABEL` and `WARM_BRIEFS=true`. With neither model available, the doctor still sees the ranked source records. The default daily cap is 80 model requests per app instance (`BEDROCK_DAILY_LIMIT`).
 
 [EC2 Free Tier](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-free-tier-usage.html) · [EC2 instance metadata options](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-options.html) · [Bedrock model regions](https://docs.aws.amazon.com/bedrock/latest/userguide/models-region-compatibility.html)

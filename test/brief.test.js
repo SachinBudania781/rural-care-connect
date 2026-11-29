@@ -31,3 +31,39 @@ test('model replies are limited to citations from the retrieved patient record',
   assert.equal(parseBedrockAnswer('not JSON', brief.sources), null);
   assert.equal(parseBedrockAnswer('null', brief.sources), null);
 });
+
+test('without Bedrock the brief uses the local model, whose citations are restricted to retrieved records', async (t) => {
+  const { createServer } = await import('node:http');
+  const { askModels } = await import('../server/brief.js');
+  let request;
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      request = JSON.parse(body);
+      const ids = request.response_format.json_schema.schema.properties.claims.items.properties.sourceIds.items.enum;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+        claims: [{ text: 'HbA1c was 7.8 %.', sourceIds: [ids[0]] }, { text: 'Invented.', sourceIds: ['lab-elsewhere'] }], missing: '',
+      }) } }] }));
+    });
+  }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const saved = { url: process.env.LOCAL_MODEL_URL, label: process.env.LOCAL_MODEL_LABEL, bedrock: process.env.BEDROCK_MODEL_ID };
+  t.after(() => {
+    server.close();
+    for (const [key, value] of [['LOCAL_MODEL_URL', saved.url], ['LOCAL_MODEL_LABEL', saved.label], ['BEDROCK_MODEL_ID', saved.bedrock]]) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  });
+  delete process.env.BEDROCK_MODEL_ID;
+  process.env.LOCAL_MODEL_URL = `http://127.0.0.1:${server.address().port}`;
+  process.env.LOCAL_MODEL_LABEL = 'Qwen3 4B';
+  const brief = await answerFromRecords({ ...record, question: 'Summarize history' }, askModels);
+  assert.equal(brief.mode, 'local');
+  assert.equal(brief.model, 'Qwen3 4B');
+  assert.equal(brief.claims.length, 1);
+  assert.equal(request.chat_template_kwargs.enable_thinking, false);
+  assert.deepEqual(request.response_format.json_schema.schema.properties.claims.items.properties.sourceIds.items.enum,
+    brief.sources.map((source) => source.id));
+});
