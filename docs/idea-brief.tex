@@ -1,0 +1,242 @@
+\documentclass[10pt,twocolumn]{article}
+% CareBrief idea brief. Compiles with pdfLaTeX on Overleaf.
+\usepackage[a4paper,left=1.8cm,right=1.8cm,top=1.7cm,bottom=1.7cm,columnsep=0.75cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{titlesec}
+\usepackage[font=small,labelfont=bf,labelsep=space,justification=justified,singlelinecheck=false]{caption}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{positioning,arrows.meta,calc,patterns}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+\usepackage{dblfloatfix}
+\usepackage{float}
+
+\titleformat{\section}{\normalfont\large\bfseries\centering}{}{0pt}{}
+\titlespacing*{\section}{0pt}{1.6ex plus .4ex}{1.0ex}
+\setlength{\parindent}{1em}
+\setlength{\parskip}{0pt}
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{10pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\newcommand{\lead}[1]{\textbf{#1}\ }
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\raggedbottom
+\pagestyle{plain}
+
+% Measured on the live AWS instance on 30 November 2026.
+\newcommand{\briefWithRecords}{14}
+\newcommand{\briefAnswered}{14}
+\newcommand{\briefClaims}{65}
+\newcommand{\briefCitedPct}{100}
+\newcommand{\briefNumbers}{36}
+\newcommand{\briefGrounded}{35}
+\newcommand{\briefGroundedPct}{97}
+\newcommand{\briefFacts}{59}
+\newcommand{\briefFactsPct}{91}
+\newcommand{\briefTiming}{50}
+\newcommand{\briefTimingPct}{77}
+\newcommand{\briefMedianS}{21}
+\newcommand{\briefMaxS}{48}
+\newcommand{\briefChartMax}{52}
+\newcommand{\briefFirstX}{1}
+\newcommand{\briefLastX}{14}
+\newcommand{\briefBars}{(1,7.5) (2,17.0) (3,18.0) (4,18.5) (5,19.7) (6,20.2) (7,20.8) (8,21.6) (9,21.6) (10,24.5) (11,25.0) (12,31.9) (13,33.7) (14,47.8)}
+\newcommand{\pollyMedianS}{0.2}
+\newcommand{\demoPatients}{24}
+\newcommand{\costNow}{76}
+\newcommand{\costBedrock}{22}
+\newcommand{\costNowExact}{76.43}
+\newcommand{\costBedrockExact}{22.38}
+
+\begin{document}
+
+\twocolumn[{%
+\noindent\rule{\textwidth}{0.6pt}\par\vspace{1.4em}
+\begin{center}
+{\LARGE\bfseries CareBrief: one patient record for the village\\[2pt] health worker, the clinic, the lab and the patient\par}
+\vspace{1.0em}
+{\large Sachin Budania\textsuperscript{1} and Karthik Patni\textsuperscript{1}\par}
+\vspace{0.4em}
+{\small\textsuperscript{1}Indian Institute of Technology Bombay, India\par}
+\vspace{0.3em}
+{\small Idea brief, Campus to Cloud Hackathon sponsored by AWS, Techfest 2026--27\quad
+Live: \url{https://34.194.196.60}\par}
+\vspace{1.3em}
+{\large\bfseries Abstract\par}
+\end{center}
+\vspace{0.2em}
+{\bfseries\noindent In a rural primary care block, the health worker (ANM) writes home readings in a register, the lab hands out paper reports, and the doctor has about two minutes per patient. A dangerous blood pressure or a critical blood test can go unseen until the patient comes back. CareBrief puts every visit, reading, test and medicine on one record shared by four apps: Field for the ANM, Clinic for the doctor, Lab for the technician and Patient for the patient and family. Danger signs and critical results reach the doctor first. An AI brief tells the doctor what changed since the last visit, and every line links to the record it came from. Patients hear their medicines and results read aloud in Hindi, and the apps work in five Indian languages. CareBrief is live on one AWS Free Tier server. When we checked the AI briefs for all \briefWithRecords{} demo patients with records, \briefFactsPct\% of the facts matched the record they cited.\par}
+\vspace{1.6em}
+}]
+
+\section{The problem}
+
+In rural India an ANM at a sub-centre visits homes, a doctor at the primary health centre (PHC) runs the outpatient queue, and a community health centre (CHC) should add specialists and a bigger lab. Most of those specialists are missing: rural CHCs had 4,413 of the 21,964 they need in March 2023 \cite{hdi}. So the PHC doctor and the ANM carry most long-term care, such as diabetes, high blood pressure and anaemia in pregnancy.
+
+They have little time: an Indian primary care consultation lasts about two minutes \cite{irving} (Figure~\ref{fig:problem}). Four gaps follow. Readings the ANM takes at home stay in her register. Lab results go out on paper, so a critical value can wait until the patient returns. The doctor has no time to read the history. And the patient leaves with an English prescription they may not be able to read.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  name=a, scale only axis, width=2.75cm, height=2.1cm,
+  xbar, bar width=6pt, xmin=0, xmax=29,
+  symbolic y coords={Sweden,India,Bangladesh}, ytick=data,
+  y tick label style={font=\footnotesize}, x tick label style={font=\footnotesize},
+  xtick={0,10,20}, xlabel={Minutes}, xlabel style={font=\footnotesize},
+  nodes near coords, nodes near coords style={font=\scriptsize},
+  enlarge y limits=0.28, axis x line*=bottom, axis y line*=left,
+  title={(a) Minutes per visit}, title style={font=\footnotesize, align=center}]
+\addplot[fill=black!55,draw=black] coordinates {(22.5,Sweden) (2,India) (0.8,Bangladesh)};
+\end{axis}
+\begin{axis}[
+  at={($(a.east)+(1.1cm,0)$)}, anchor=west,
+  scale only axis, width=2.1cm, height=2.1cm,
+  ybar, bar width=13pt, ymin=0, ymax=30000,
+  symbolic x coords={Needed,In post}, xtick=data,
+  x tick label style={font=\footnotesize}, y tick label style={font=\footnotesize},
+  scaled y ticks=false, ytick={0,10000,20000}, yticklabels={0,10k,20k},
+  point meta=explicit symbolic, nodes near coords, nodes near coords style={font=\scriptsize},
+  enlarge x limits=0.5, axis x line*=bottom, axis y line*=left,
+  title={(b) CHC specialists}, title style={font=\footnotesize}]
+\addplot[fill=black!45,draw=black] coordinates {(Needed,21964) [21,964] (In post,4413) [4,413]};
+\end{axis}
+\end{tikzpicture}
+\caption{(a) Average primary care consultation length \cite{irving}. (b) Specialists needed and in post at rural community health centres, March 2023 \cite{hdi}.}
+\label{fig:problem}
+\end{figure}
+
+\begin{figure*}[!t]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  app/.style={draw=black, thick, fill=black!6, rounded corners=2pt, align=center, minimum width=3.4cm, minimum height=1.2cm, inner sep=3pt},
+  core/.style={draw=black, very thick, fill=black!18, rounded corners=2pt, align=center, minimum width=4.3cm, minimum height=1.45cm, inner sep=3pt},
+  flow/.style={-{Stealth[length=2.3mm]}, thick},
+  lab/.style={font=\footnotesize, inner sep=1.5pt, align=center}]
+\node[core] (rec) at (0,0) {\textbf{One shared patient record}\\[1pt]\footnotesize visits, readings, tests, medicines,\\\footnotesize and who opened them};
+\node[app] (field) at (-6.95,0) {\textbf{Field app}\\\footnotesize ANM at the sub-centre\\\footnotesize home visits, readings};
+\node[app] (clinic) at (6.95,0) {\textbf{Clinic app}\\\footnotesize Doctor at the PHC\\\footnotesize queue, brief, orders};
+\node[app] (labapp) at (6.95,-2.45) {\textbf{Lab app}\\\footnotesize Technician at the CHC\\\footnotesize samples, results};
+\node[app] (patient) at (-1.15,-2.45) {\textbf{Patient app}\\\footnotesize Patient and family\\\footnotesize doses, results, voice};
+\draw[flow] (field) -- node[lab, above=1pt] {1 reading and\\danger sign} (rec);
+\draw[flow] (rec) -- node[lab, above=1pt] {2 urgent items first\\3 cited AI brief} (clinic);
+\draw[flow] (clinic) -- node[lab, right=2pt] {test\\order} (labapp);
+\draw[flow] (labapp.west) -| node[lab, pos=0.3, above=1pt] {4 result with critical flag} ($(rec.south)+(1.8,0)$);
+\draw[flow] ($(rec.south)+(-1.6,0)$) -- node[lab, left=2pt] {5 medicines, results,\\Hindi voice} ($(patient.north)+(-0.45,0)$);
+\draw[flow] ($(patient.north)+(0.75,0)$) -- node[lab, right=2pt] {doses ticked,\\bookings} ($(rec.south)+(-0.4,0)$);
+\draw[flow] (clinic.north) -- ++(0,0.7) -| node[lab, pos=0.25, above=1pt] {home visit assigned to the ANM, with instructions} (field.north);
+\end{tikzpicture}
+\caption{The care loop. Numbers match the steps in the text. Every arrow is a real screen in the live prototype, and every app reads and writes the same record.}
+\label{fig:loop}
+\end{figure*}
+
+
+\section{Who it is for}
+
+CareBrief serves one PHC area, about 30,000 people in the plains, with its sub-centres and the CHC lab. Each user gets an app for their job, with its own sign-in (Table~\ref{tab:users}), and sees only what their role allows: an ANM her own villages, a doctor their clinic's patients, a family member only bookings.
+
+\begin{table}[t]
+\caption{Users and their apps.}
+\label{tab:users}
+\small
+\begin{tabularx}{\columnwidth}{@{}l l L@{}}
+\toprule
+User & App & What they do \\
+\midrule
+ANM & Field & Home visits, readings with a live danger check, registration, clinic bookings \\
+Doctor & Clinic & Queue, urgent items first, record brief, prescriptions, tests, home visits \\
+Lab staff & Lab & Samples with IDs, flagged results, critical checks, printed reports \\
+Patient, family & Patient & Bookings, dose checklist, results read aloud, access log \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{How CareBrief works}
+Figure~\ref{fig:loop} follows one morning in the demo block.
+
+\lead{1. A danger sign is caught at the door.} Sunita, the ANM in Rampur, visits Mohan Lal and types his blood pressure, 182/112. As she types, the Field app shows a danger sign (180/120 or higher, or sugar below 70 or above 400~mg/dL), and one tap sends the visit to the doctor marked urgent.
+
+\lead{2. Urgent items come first.} The Clinic app opens on a \emph{Needs attention} list: danger signs from home visits and critical lab values, above the day's queue.
+
+\lead{3. The record speaks for itself.} For Ramesh, the doctor asks the record what changed since his last visit. In seconds the brief lists up to five facts, such as his HbA1c of 10.4\% and a home reading of 186/118, each linked to the original note, result or visit.
+
+\lead{4. The lab closes the loop.} The technician records Anita Devi's sample, which gets an ID, and enters a hemoglobin of 6.8~g/dL. CareBrief flags it critical, asks the technician to confirm it, and puts it first in the doctor's inbox.
+
+\lead{5. The patient understands their care.} Shanti Devi sees today's medicines to tick off and each result next to the usual range. She can listen to them in Hindi, switch the app to Hindi, Marathi, Bengali or Tamil, and see every staff member who opened her record.
+
+
+\section{What is new}
+\lead{Safety checks where data is entered.} The ANM sees the danger sign before she leaves the house, and the technician must confirm a critical value before it is published.
+
+\lead{An AI brief that cannot add facts.} The model sees only this patient's records and may cite only their IDs; any line citing anything else is dropped. In our check, \briefFacts{} of \briefClaims{} facts matched the cited record.
+
+\lead{A voice that never guesses.} What a patient hears is filled into fixed templates from their own record and spoken by Amazon Polly. No AI writes the words a patient acts on.
+
+\lead{Built to keep working.} Amazon Bedrock is the main model. Until AWS enables it on our new account, the brief runs on an open-source model on the same server, and switches to Bedrock by itself.
+
+\lead{Privacy the patient can see.} Each time staff open a record it is logged, and the patient can read the log.
+
+\section{Impact}
+Table~\ref{tab:impact} maps each gap to what CareBrief changes. A reading is entered once and reaches the doctor, the brief and the patient.
+
+One PHC area costs about US\$\costNow{} a month on AWS at list prices, covered by Free Tier credits during a pilot. With Bedrock in place of the on-server model, a smaller server cuts this to about US\$\costBedrock{} a month: under one rupee per person per year.
+
+\begin{table}[t]
+\caption{Each gap and what CareBrief changes.}
+\label{tab:impact}
+\small
+\begin{tabularx}{\columnwidth}{@{}L L@{}}
+\toprule
+Gap today & With CareBrief \\
+\midrule
+Home readings stay in the ANM's register & Sent to the doctor in one tap, danger signs on top \\
+A critical result waits for a return visit & Confirmed by the lab, first in the doctor's inbox \\
+Two minutes, no time to read history & A five-line brief, each line linked to its record \\
+English slips patients cannot read & Five languages and Hindi voice \\
+No idea who saw one's health data & Access log in the patient's own app \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Where it stands}
+All four apps are live on AWS (Table~\ref{tab:status}), with a fictional block of \demoPatients{} patients in three villages, so every step above can be tried.
+
+\begin{table}[t]
+\caption{Status on 30 November 2026.}
+\label{tab:status}
+\small
+\begin{tabularx}{\columnwidth}{@{}L r@{}}
+\toprule
+Measure & Value \\
+\midrule
+Apps live on AWS over HTTPS & 4 \\
+Languages (448 screen texts each) & 5 \\
+Automated tests passing & 16 of 16 \\
+Brief: facts matching the cited record & \briefFacts{} of \briefClaims{} \\
+Brief: numbers matching the cited record & \briefGrounded{} of \briefNumbers{} \\
+Brief: first answer, median & \briefMedianS{} s \\
+Brief: repeat or prepared answer & under 1 s \\
+Hindi audio from Amazon Polly, median & \pollyMedianS{} s \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{What comes next}
+Next we plan a pilot with one PHC and its ANMs, an offline mode for ANM phones that syncs when the signal returns, ABHA health ID linking, SMS dose reminders, and the move to Amazon Bedrock once AWS enables it.
+
+\begin{thebibliography}{9}
+\small
+\setlength{\itemsep}{1pt}
+\bibitem{irving} G.~Irving et al. International variations in primary care physician consultation time: a systematic review of 67 countries. \emph{BMJ Open} 7:e017902, 2017.
+\bibitem{hdi} Ministry of Health and Family Welfare. \emph{Health Dynamics of India (Infrastructure and Human Resources) 2022--23}, 2024.
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,339 @@
+\documentclass[10pt,twocolumn]{article}
+% CareBrief build summary. Compiles with pdfLaTeX on Overleaf.
+\usepackage[a4paper,left=1.8cm,right=1.8cm,top=1.7cm,bottom=1.7cm,columnsep=0.75cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{titlesec}
+\usepackage[font=small,labelfont=bf,labelsep=space,justification=justified,singlelinecheck=false]{caption}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{positioning,arrows.meta,calc,fit,backgrounds}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+\usepackage{dblfloatfix}
+\usepackage{float}
+
+\titleformat{\section}{\normalfont\large\bfseries\centering}{}{0pt}{}
+\titlespacing*{\section}{0pt}{1.6ex plus .4ex}{1.0ex}
+\setlength{\parindent}{1em}
+\setlength{\parskip}{0pt}
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{10pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\newcommand{\lead}[1]{\textbf{#1}\ }
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\raggedbottom
+\pagestyle{plain}
+
+% Measured on the live AWS instance on 30 November 2026.
+\newcommand{\briefWithRecords}{14}
+\newcommand{\briefAnswered}{14}
+\newcommand{\briefClaims}{65}
+\newcommand{\briefCitedPct}{100}
+\newcommand{\briefNumbers}{36}
+\newcommand{\briefGrounded}{35}
+\newcommand{\briefGroundedPct}{97}
+\newcommand{\briefFacts}{59}
+\newcommand{\briefFactsPct}{91}
+\newcommand{\briefTiming}{50}
+\newcommand{\briefTimingPct}{77}
+\newcommand{\briefMedianS}{21}
+\newcommand{\briefMaxS}{48}
+\newcommand{\briefChartMax}{52}
+\newcommand{\briefFirstX}{1}
+\newcommand{\briefLastX}{14}
+\newcommand{\briefBars}{(1,7.5) (2,17.0) (3,18.0) (4,18.5) (5,19.7) (6,20.2) (7,20.8) (8,21.6) (9,21.6) (10,24.5) (11,25.0) (12,31.9) (13,33.7) (14,47.8)}
+\newcommand{\pollyMedianS}{0.2}
+\newcommand{\demoPatients}{24}
+\newcommand{\costNow}{76}
+\newcommand{\costBedrock}{22}
+\newcommand{\costNowExact}{76.43}
+\newcommand{\costBedrockExact}{22.38}
+
+\begin{document}
+
+\twocolumn[{%
+\noindent\rule{\textwidth}{0.6pt}\par\vspace{1.4em}
+\begin{center}
+{\LARGE\bfseries CareBrief on AWS: how we built and deployed\\[2pt] a four-app rural health record\par}
+\vspace{1.0em}
+{\large Sachin Budania\textsuperscript{1} and Karthik Patni\textsuperscript{1}\par}
+\vspace{0.4em}
+{\small\textsuperscript{1}Indian Institute of Technology Bombay, India\par}
+\vspace{0.3em}
+{\small Build summary, Campus to Cloud Hackathon sponsored by AWS, Techfest 2026--27\par
+Live: \url{https://34.194.196.60}\quad Code: \url{https://github.com/SachinBudania781/rural-care-connect}\par}
+\vspace{1.3em}
+{\large\bfseries Abstract\par}
+\end{center}
+\vspace{0.2em}
+{\bfseries\noindent CareBrief is live on one Amazon EC2 instance in the AWS Free Tier, in us-east-1. It serves four apps (Field for the ANM, Clinic for the doctor, Lab and Patient) over HTTPS from a single Node.js service and a SQLite record on an encrypted EBS volume. Amazon Polly reads medicines and results aloud in Hindi. Amazon Bedrock (Nova Lite) is wired in as the model for the doctor's record brief through an IAM role that may call only that model. AWS has not yet enabled Bedrock on our new account, so the same brief runs on an open-source model, Qwen3 1.7B, inside the instance, and moves to Bedrock automatically when access opens. The whole stack is defined in one CloudFormation template and deployed through Systems Manager, so the server has no SSH port. On the live server, \briefFacts{} of the \briefClaims{} facts in the AI briefs for all \briefWithRecords{} demo patients with records matched the record they cited, and all 16 automated tests pass. At list prices one PHC area costs about US\$\costNow{} a month, or about US\$\costBedrock{} once Bedrock replaces the on-server model.\par}
+\vspace{1.6em}
+}]
+
+\section{What we deployed}
+CareBrief joins the four people who care for a rural patient: the ANM who visits homes, the doctor at the primary health centre (PHC), the lab technician and the patient with their family. Each has an app with its own address and sign-in (Table~\ref{tab:apps}), and all four read and write one patient record. The demo block holds fictional records for \demoPatients{} patients in three villages, with ten staff and family accounts. Account IDs and the shared demo password are in \texttt{credentials.txt} in the submission folder; the password is not stored on GitHub or on the server, which keeps only its scrypt hash.
+
+\begin{table}[H]
+\caption{Live apps at \url{https://34.194.196.60}. All four run on the same instance.}
+\label{tab:apps}
+\small
+\begin{tabularx}{\columnwidth}{@{}l l L@{}}
+\toprule
+App & User & Path \\
+\midrule
+Field & ANM & \texttt{/anm} \\
+Clinic & Doctor & \texttt{/doctor} \\
+Lab & Lab technician & \texttt{/lab} \\
+Patient & Patient and family & \texttt{/} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Architecture}
+Figure~\ref{fig:arch} shows the build. Browsers reach one Elastic IP on port 443; the security group allows only ports 80 and 443. On the instance, Docker runs three containers on a private network. Caddy terminates HTTPS with a Let's Encrypt certificate and forwards to the app container, which serves the four React apps and the JSON API. The model container runs llama.cpp with Qwen3 1.7B and is not reachable from outside the instance. The record lives in SQLite on an encrypted gp3 volume, with a backup copied before every release. Beyond the standard Systems Manager agent policy, the instance role allows exactly three things: the chosen Bedrock model, Polly speech, and its own release file in S3.
+
+\begin{figure*}[!t]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  box/.style={draw=black, thick, fill=white, rounded corners=2pt, align=center, inner sep=3pt, minimum height=1.0cm},
+  svc/.style={draw=black, thick, fill=black!12, rounded corners=2pt, align=center, inner sep=3pt, minimum width=3.1cm, minimum height=0.95cm},
+  user/.style={draw=black, fill=white, rounded corners=2pt, align=center, inner sep=2pt, minimum width=2.3cm, minimum height=0.72cm, font=\footnotesize},
+  flow/.style={-{Stealth[length=2.2mm]}, thick},
+  ctl/.style={-{Stealth[length=2.0mm]}, densely dashed},
+  lab/.style={font=\scriptsize, inner sep=1pt, align=center}]
+% users
+\node[user] (u1) at (0,1.5) {ANM phone\\Field app};
+\node[user] (u2) at (0,0.5) {Doctor PC\\Clinic app};
+\node[user] (u3) at (0,-0.5) {Lab PC\\Lab app};
+\node[user] (u4) at (0,-1.5) {Patient phone\\Patient app};
+% instance contents
+\node[box, minimum width=2.5cm] (caddy) at (4.55,0) {\textbf{Caddy}\\\footnotesize HTTPS, security headers};
+\node[box, minimum width=3.2cm, minimum height=1.25cm] (app) at (8.1,0) {\textbf{App container}\\\footnotesize Node 24, Express API\\\footnotesize four React apps};
+\node[box, minimum width=2.9cm] (llm) at (4.55,-2.0) {\textbf{Model container}\\\footnotesize llama.cpp, Qwen3 1.7B};
+\node[box, minimum width=3.2cm, fill=black!12] (ebs) at (8.1,-2.0) {\textbf{Amazon EBS}\\\footnotesize encrypted gp3, SQLite};
+\node[font=\footnotesize\bfseries, anchor=west] (ec2t) at (3.15,1.25) {Amazon EC2, m7i-flex.large, Docker};
+\begin{scope}[on background layer]
+\node[draw=black, thick, fill=black!4, rounded corners=3pt, inner sep=6pt, fit=(ec2t)(caddy)(app)(llm)(ebs)] (ec2) {};
+\end{scope}
+\node[font=\footnotesize, anchor=south west] (sgt) at ($(ec2.north west)+(-0.05,0.08)$) {Elastic IP; security group allows ports 80 and 443 only};
+\begin{scope}[on background layer]
+\node[draw=black, densely dotted, rounded corners=3pt, inner sep=5pt, fit=(ec2)(sgt)] (sg) {};
+\end{scope}
+% managed services
+\node[svc] (bed) at (13.6,1.55) {\textbf{Amazon Bedrock}\\\footnotesize Nova Lite (pending)};
+\node[svc] (pol) at (13.6,0.3) {\textbf{Amazon Polly}\\\footnotesize neural voice Kajal};
+\node[svc] (s3) at (13.6,-0.95) {\textbf{Amazon S3}\\\footnotesize release archive};
+\node[svc] (iam) at (13.6,-2.2) {\textbf{AWS IAM}\\\footnotesize instance role};
+\node[svc] (ssm) at (3.9,-4.15) {\textbf{AWS Systems Manager}\\\footnotesize deploys, no SSH};
+\node[svc] (cfn) at (8.6,-4.15) {\textbf{AWS CloudFormation}\\\footnotesize \texttt{deploy/aws.yaml}};
+% request flows
+\coordinate (in) at ($(caddy.west)+(-0.05,0)$);
+\foreach \u in {u1,u2,u3,u4} \draw[flow] (\u.east) -- (in);
+\node[lab, font=\footnotesize] at (2.05,-1.75) {HTTPS 443};
+\draw[flow] (caddy) -- (app);
+\draw[flow, {Stealth[length=2.2mm]}-{Stealth[length=2.2mm]}] (app) -- node[lab, right=1pt] {record} (ebs);
+\draw[flow] (app.south west) -- node[lab, left=2pt] {brief\\fallback} (llm.north east);
+\draw[flow] ($(app.east)+(0,0.35)$) -- node[lab, above, sloped] {brief} (bed.west);
+\draw[flow] ($(app.east)+(0,0.05)$) -- node[lab, above, sloped] {speech} (pol.west);
+% deployment and permissions
+\draw[ctl] (s3.west) -- node[lab, above] {release} (s3.west -| ec2.east);
+\draw[ctl] (iam.west) -- node[lab, above] {permissions} (iam.west -| ec2.east);
+\draw[ctl] (ssm.north) -- node[lab, right=1pt] {commands} (ssm.north |- sg.south);
+\draw[ctl] (cfn.north) -- node[lab, right=1pt] {provisions} (cfn.north |- sg.south);
+\end{tikzpicture}
+\caption{Architecture. Solid arrows carry requests and data; dashed arrows are deployment and permissions. Only Caddy is reachable from the internet. Bedrock is called first for every brief; while AWS keeps it disabled on our account, the app container falls back to the model container.}
+\label{fig:arch}
+\end{figure*}
+
+\section{AWS services and why}
+We picked the smallest set of services that keeps the record safe and the apps fast on weak networks (Table~\ref{tab:services}). One instance is enough: a PHC area produces a few thousand records a month, which SQLite on EBS handles with room to spare, and one server is easier for a district team to run than a fleet of managed services.
+
+\begin{table*}[!t]
+\caption{AWS services used and why we chose each.}
+\label{tab:services}
+\small
+\begin{tabularx}{\textwidth}{@{}l L L@{}}
+\toprule
+Service & What it does in CareBrief & Why we chose it \\
+\midrule
+Amazon EC2 & Runs Caddy, the app and the fallback model in Docker on one \texttt{m7i-flex.large} (2 vCPU, 8 GiB), IMDSv2 required & Free Tier eligible; 8 GiB fits a small open-source model next to the app while Bedrock is unavailable \\
+Amazon EBS & 16 GiB encrypted gp3 volume for the SQLite record, backups and HTTPS certificates & Data survives restarts and redeploys; encryption at rest with no code changes \\
+Amazon Bedrock & Amazon Nova Lite writes the doctor's record brief from one patient's retrieved records & Managed model, no GPU to run; data stays in our AWS account; cheap at US\$0.06 per million input tokens \\
+Amazon Polly & Neural Hindi and Indian-English voice ``Kajal'' reads medicines, results and appointments & Natural Hindi speech for patients who find reading hard, with no voice model to host \\
+AWS IAM & Instance role allowing one Bedrock model, Polly speech and one S3 object & No access keys on the server; a leaked app cannot reach other AWS resources \\
+AWS Systems Manager & Runs release and maintenance commands on the instance & No SSH port or key to protect; every command is logged in AWS \\
+Amazon S3 & Holds the private release archive the instance reads at launch & Simple, private first boot without opening the server \\
+AWS CloudFormation & Defines the instance, volume, Elastic IP, security group and role in \texttt{deploy/aws.yaml} & The whole stack can be rebuilt in one step, in any region \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\section{How we built it}
+We built CareBrief in four days, from 27 to 30 November 2026, in 15 commits. We started from the record: who may see and change each item, and how a patient moves from home visit to queue to lab and back. Then we built the four apps on top of one API, hardened security, deployed to AWS, and added languages, voice and the AI brief.
+
+\lead{Stack.} The server is Node.js 24 with Express and the built-in \texttt{node:sqlite} driver in WAL mode. The apps are React built with Vite; the 3D look is SVG and CSS, so the first load is about 135~kB compressed, and charts load only when opened. Fonts cover Latin, Devanagari, Bengali and Tamil. All 448 screen texts are translated into Hindi, Marathi, Bengali and Tamil. Table~\ref{tab:code} lists the main parts and Table~\ref{tab:timeline} what we shipped each day.
+
+\lead{Release process.} Each release is a Git commit. Through Systems Manager the instance downloads that commit, builds a new image, copies the database to a dated backup, swaps the app container and checks the health endpoint. If the check fails, the old container is restored. Renaming the product to CareBrief on 30 November went live this way in under two minutes.
+
+\begin{table}[!t]
+\caption{Main parts of the code.}
+\label{tab:code}
+\small
+\begin{tabularx}{\columnwidth}{@{}L r@{}}
+\toprule
+Part & Lines \\
+\midrule
+API, roles, access log (\texttt{server/app.js}) & 790 \\
+Data model and demo block (\texttt{store.js}, \texttt{seed.js}) & 437 \\
+Record brief and model fallback (\texttt{brief.js}) & 200 \\
+Hindi and English voice (\texttt{speech.js}) & 110 \\
+Clinical thresholds (\texttt{shared/clinical.js}) & 73 \\
+Field and Patient apps (\texttt{people.jsx}) & 581 \\
+Clinic and Lab apps (\texttt{clinician.jsx}) & 506 \\
+Shared screens, sign-in, 3D art & 611 \\
+Tests (API, clinical, brief, browser) & 774 \\
+AWS template (\texttt{deploy/aws.yaml}) & 160 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+
+\begin{table}[!b]
+\caption{What we shipped each day.}
+\label{tab:timeline}
+\small
+\begin{tabularx}{\columnwidth}{@{}l L@{}}
+\toprule
+Date & Work \\
+\midrule
+27 Nov & Record model, roles, booking, lab orders, home visits, first security pass \\
+28 Nov & EC2 deploy with CloudFormation; four apps and sign-ins; redesign; security hardening; five languages and Polly voice \\
+29 Nov & Bedrock fallback to Qwen3 1.7B on EC2; prepared briefs; larger Free Tier instance \\
+30 Nov & Renamed to CareBrief; brief quality and speed measured on the live server \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{The record brief}
+The doctor asks a question, by default ``What changed since the last clinic visit?''. The server collects only this patient's clinic notes, published lab results, submitted home visits and medicines, ranks them against the question and keeps the top ten. The model receives those excerpts as untrusted data, with instructions to state only facts written in them. It must answer in JSON: at most five claims, each with the IDs of the records it came from. For the on-server model the allowed IDs are fixed in a JSON schema, so it cannot even write an ID that is not in this patient's record. The server then drops any claim without a valid ID before the doctor sees it, and shows every cited record beside the brief.
+
+Briefs are cached until the patient's records change, and those for today's queue and new home visits are prepared every 30 minutes, so the doctor usually sees one instantly. Bedrock is always tried first. If AWS refuses the request, the app uses the on-server model and tries Bedrock again after ten minutes. If neither model answers, the doctor still sees the ranked records.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\columnwidth, height=4.6cm,
+  ybar, bar width=5pt, ymin=0, ymax=\briefChartMax,
+  xlabel={Demo patients with records, fastest to slowest}, xlabel style={font=\footnotesize},
+  ylabel={Seconds to first answer}, ylabel style={font=\footnotesize},
+  xtick=\empty, y tick label style={font=\footnotesize},
+  axis x line*=bottom, axis y line*=left, enlarge x limits=0.05]
+\addplot[fill=black!55, draw=black] coordinates {\briefBars};
+\draw[black, densely dashed, thick] (axis cs:0.4,\briefMedianS) -- (axis cs:14.6,\briefMedianS);
+\node[font=\footnotesize, fill=white, inner sep=1.5pt, anchor=south west] at (axis cs:0.6,\briefMedianS+2) {median \briefMedianS{} s};
+\end{axis}
+\end{tikzpicture}
+\caption{Time for the on-server model (Qwen3 1.7B) to write a new brief for each demo patient with records, measured on the live instance on 30 November 2026. The slowest patient has the longest record, with 11 items. A repeated or prepared brief returned in under 1~ms.}
+\label{fig:latency}
+\end{figure}
+
+\begin{table}[!t]
+\caption{Brief quality on the live instance, default question, every demo patient with records.}
+\label{tab:brief}
+\small
+\begin{tabularx}{\columnwidth}{@{}L r@{}}
+\toprule
+Measure & Value \\
+\midrule
+Patients with records, brief written & \briefAnswered{} of \briefWithRecords{} \\
+Facts (claims) written & \briefClaims{} \\
+Facts citing only this patient's records & \briefClaims{} of \briefClaims{} \\
+Numbers found in the cited record & \briefGrounded{} of \briefNumbers{} \\
+Facts matching the cited record, by hand & \briefFacts{} of \briefClaims{} (\briefFactsPct\%) \\
+\quad and also right about timing & \briefTiming{} of \briefClaims{} (\briefTimingPct\%) \\
+First answer: median, slowest & \briefMedianS{} s, \briefMaxS{} s \\
+Repeated or prepared answer & under 1 ms \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+We read every fact against the record it cited (Table~\ref{tab:brief}). Of the six wrong ones, one took a value from a different record than the one it cited, two named the wrong kind of visit, one stated a ``likely'' diagnosis as certain, one moved a plan to the wrong visit, and one said nothing. The small model also often called a fact new when it came from the last visit itself. Each line shows its record and date beside it, so the doctor can see this, and we will repeat the check on Nova Lite as soon as Bedrock opens.
+
+\section{Security}
+Health records need more than a login page. Table~\ref{tab:security} lists what we built in. The live site was checked from outside: it sends every header listed, and a state-changing request without the app's header is refused with 403.
+
+\begin{table}[!t]
+\caption{Security controls.}
+\label{tab:security}
+\small
+\begin{tabularx}{\columnwidth}{@{}l L@{}}
+\toprule
+Risk & Control \\
+\midrule
+Password theft & scrypt hashes; demo password never on GitHub or AWS \\
+Guessing & 8 tries per account, 30 per address, per 15 minutes \\
+Session theft & 256-bit tokens stored as hashes; \texttt{HttpOnly}, \texttt{Secure}, \texttt{SameSite=Strict}; 8-hour expiry \\
+Forged requests & App header required; cross-site requests refused \\
+Injected scripts & Strict CSP with no inline code, HSTS, frame denial \\
+Over-sharing & Every query scoped to the role, village or clinic \\
+Silent access & Staff views logged and shown to the patient \\
+Server access & No SSH; IMDSv2; least-privilege role; encrypted disk \\
+Prompt injection & Records passed as data; only cited claims shown \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Testing and results}
+The current release passed every check in Table~\ref{tab:tests} on 30 November 2026. The browser test signs in to all four apps and walks the full journey at laptop and phone sizes, in English and in Hindi and Tamil. Polly returned a Hindi sentence in a median of \pollyMedianS{}~s over five calls.
+
+\begin{table}[H]
+\caption{Checks before each release.}
+\label{tab:tests}
+\small
+\begin{tabularx}{\columnwidth}{@{}L r@{}}
+\toprule
+Check & Result \\
+\midrule
+API and workflow tests (\texttt{node --test}) & 16 of 16 pass \\
+Browser journey, laptop and phone & Pass \\
+\texttt{npm audit} on production packages & 0 issues \\
+Live site: trusted HTTPS, redirect, headers, 403 & Pass \\
+Health check after each deploy & Pass \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Cost}
+Table~\ref{tab:cost} prices one PHC area for a month at us-east-1 list prices, assuming 3,000 briefs and 500 spoken summaries. The Free Tier credits cover this during a pilot. With Bedrock enabled the model container goes away and a \texttt{t3.small} instance is enough.
+
+\begin{table}[H]
+\caption{Monthly cost at list price, US dollars.}
+\label{tab:cost}
+\small
+\begin{tabularx}{\columnwidth}{@{}L r r@{}}
+\toprule
+Item & Today & Bedrock \\
+\midrule
+EC2 (\texttt{m7i-flex.large} / \texttt{t3.small}) & 69.90 & 15.18 \\
+EBS, 16 GiB gp3 & 1.28 & 1.28 \\
+Public IPv4 address & 3.65 & 3.65 \\
+Polly, 100{,}000 characters & 1.60 & 1.60 \\
+Bedrock Nova Lite, 3,000 briefs & -- & 0.67 \\
+\midrule
+Total & \costNowExact & \costBedrockExact \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Limitations and next steps}
+All records are fictional, and the brief was checked on our demo block, not on real clinical notes. The on-server model gets about one fact in ten wrong and takes about \briefMedianS{} seconds for a new question, which is why briefs are prepared ahead and always shown with their sources. One instance has no standby, so a pilot would add automated EBS snapshots and an Application Load Balancer health check. Next we will enable Bedrock as soon as AWS allows it, add an offline mode for ANM phones, and link records to ABHA health IDs.
+
+\end{document}

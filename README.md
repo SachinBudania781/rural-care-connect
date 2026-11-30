@@ -79,7 +79,7 @@ Open [the local app](http://127.0.0.1:8787). For development, run `npm run dev:a
 
 ## Deploy on AWS
 
-See the [AWS build summary](AWS-BUILD-SUMMARY.md) for the services and what each one does.
+See the [build summary](BUILD_SUMMARY.md) for the services and what each one does.
 
 The demo runs on one Linux EC2 instance with Docker. Caddy serves HTTPS. SQLite and the proxy's certificates persist on the instance's encrypted EBS disk. `deploy/aws.yaml` provisions the instance, a stable IPv4 address, the security group and the instance role.
 
