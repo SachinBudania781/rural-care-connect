@@ -10,4 +10,4 @@ const { app } = createApp({
   warmBriefs: process.env.WARM_BRIEFS === 'true',
 });
 
-app.listen(port, host, () => console.log(`GaonPulse is listening on http://${host}:${port}`));
+app.listen(port, host, () => console.log(`CareBrief is listening on http://${host}:${port}`));

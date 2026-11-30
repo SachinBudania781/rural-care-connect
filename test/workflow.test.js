@@ -32,7 +32,7 @@ async function fixture(t) {
     let cookie;
     return async (path, method = 'GET', body, expected = 200) => {
       const headers = {
-        ...(portal && { 'x-gaonpulse-portal': portal }),
+        ...(portal && { 'x-carebrief-portal': portal }),
         ...(cookie && { cookie }), ...(body !== undefined && { 'content-type': 'application/json' }),
       };
       const response = await fetch(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -237,10 +237,10 @@ test('forged cross-site requests are refused and every response carries the secu
     body: JSON.stringify({ account: DEMO.doctor, password: testPassword, portal: 'doctor' }) });
   assert.equal(noHeader.status, 403);
   const crossSite = await fetch(base + '/session', { method: 'POST', headers: {
-    'content-type': 'application/json', 'x-gaonpulse-portal': 'doctor', 'sec-fetch-site': 'cross-site',
+    'content-type': 'application/json', 'x-carebrief-portal': 'doctor', 'sec-fetch-site': 'cross-site',
   }, body: JSON.stringify({ account: DEMO.doctor, password: testPassword, portal: 'doctor' }) });
   assert.equal(crossSite.status, 403);
-  const badJson = await fetch(base + '/session', { method: 'POST', headers: { 'content-type': 'application/json', 'x-gaonpulse-portal': 'doctor' }, body: '{oops' });
+  const badJson = await fetch(base + '/session', { method: 'POST', headers: { 'content-type': 'application/json', 'x-carebrief-portal': 'doctor' }, body: '{oops' });
   assert.equal(badJson.status, 400);
   assert.deepEqual(await badJson.json(), { error: 'The request could not be read.' });
   const health = await fetch(origin + '/api/health');

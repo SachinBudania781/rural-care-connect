@@ -1,6 +1,6 @@
-# GaonPulse AWS build summary
+# CareBrief AWS build summary
 
-GaonPulse connects clinic appointments, lab results, medicines and ANM home visits in one patient record for a rural primary care block. Each of the four apps has its own sign-in. The hackathon build uses fictional patient records.
+CareBrief connects clinic appointments, lab results, medicines and ANM home visits in one patient record for a rural primary care block. Each of the four apps has its own sign-in. The hackathon build uses fictional patient records.
 
 ## Live apps
 
@@ -8,10 +8,10 @@ The prototype runs in `us-east-1` on a Free Tier–eligible `m7i-flex.large` EC2
 
 | App | Live entry point |
 | --- | --- |
-| GaonPulse Care (patient and family) | [Open Care](https://34.194.196.60) |
-| GaonPulse Field (ANM) | [Open Field](https://34.194.196.60/anm) |
-| GaonPulse Clinic (doctor) | [Open Clinic](https://34.194.196.60/doctor) |
-| GaonPulse Lab | [Open Lab](https://34.194.196.60/lab) |
+| CareBrief Patient (patient and family) | [Open Patient](https://34.194.196.60) |
+| CareBrief Field (ANM) | [Open Field](https://34.194.196.60/anm) |
+| CareBrief Clinic (doctor) | [Open Clinic](https://34.194.196.60/doctor) |
+| CareBrief Lab | [Open Lab](https://34.194.196.60/lab) |
 
 ## AWS services and their purpose
 

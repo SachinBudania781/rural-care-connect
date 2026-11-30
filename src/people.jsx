@@ -101,7 +101,7 @@ function HealthCard({ patient }) {
   const tilt = useTilt(12);
   const qr = useMemo(() => {
     const code = qrcode(0, 'M');
-    code.addData('GAONPULSE:' + patient.id);
+    code.addData('CAREBRIEF:' + patient.id);
     code.make();
     const size = code.getModuleCount();
     let path = '';
@@ -112,7 +112,7 @@ function HealthCard({ patient }) {
   }, [patient.id]);
   return <div className="health-card-wrap" ref={tilt}>
     <article className="health-card" aria-label={t('Health card for {name}', { name: patient.name })}>
-      <div className="health-card-top"><span className="health-card-mark"><HeartPulse size={16} aria-hidden /></span>{t('GaonPulse health card')}</div>
+      <div className="health-card-top"><span className="health-card-mark"><HeartPulse size={16} aria-hidden /></span>{t('CareBrief health card')}</div>
       <div className="health-card-body">
         <div className="health-card-who">
           <strong>{patient.name}</strong>

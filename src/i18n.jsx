@@ -4,7 +4,7 @@ import dictionaries from './translations.js';
 
 export const languages = [['en', 'English'], ['hi', 'हिन्दी'], ['mr', 'मराठी'], ['bn', 'বাংলা'], ['ta', 'தமிழ்']];
 const locales = { en: 'en-IN', hi: 'hi-IN', mr: 'mr-IN', bn: 'bn-IN', ta: 'ta-IN' };
-const storageKey = 'gaonpulse-language';
+const storageKey = 'carebrief-language';
 
 let current = 'en';
 export const currentLanguage = () => current;

@@ -36,7 +36,7 @@ export function navCounts(role, state) {
 }
 
 export async function api(path, method = 'GET', body) {
-  const config = { method, credentials: 'same-origin', headers: { 'X-GaonPulse-Portal': currentPortal() } };
+  const config = { method, credentials: 'same-origin', headers: { 'X-CareBrief-Portal': currentPortal() } };
   if (body !== undefined) {
     config.headers['Content-Type'] = 'application/json';
     config.body = JSON.stringify(body);

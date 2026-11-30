@@ -406,7 +406,7 @@ function turnaround(hours) {
 
 function LabReport({ order, facility }) {
   return <article className="print-report" aria-label={t('Lab report')}>
-    <header><div><strong>{facility}</strong><span>{t('Laboratory report · GaonPulse')}</span></div><Flag level={order.flag} /></header>
+    <header><div><strong>{facility}</strong><span>{t('Laboratory report · CareBrief')}</span></div><Flag level={order.flag} /></header>
     <dl className="report-grid">
       <div><dt>{t('Patient')}</dt><dd>{order.patient_name}</dd></div>
       <div><dt>{t('Patient ID')}</dt><dd>{order.patient_id}</dd></div>

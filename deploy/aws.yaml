@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: GaonPulse on a single EC2 instance with HTTPS and block storage.
+Description: CareBrief on a single EC2 instance with HTTPS and block storage.
 
 Parameters:
   VpcId:

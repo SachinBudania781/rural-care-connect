@@ -1,5 +1,5 @@
 /*
- * Fictional demo block for GaonPulse. Every person, record and reading here is invented.
+ * Fictional demo block for CareBrief. Every person, record and reading here is invented.
  * Accounts are created without passwords; set them with server/provision.js or import-credentials.js.
  */
 

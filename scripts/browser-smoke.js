@@ -12,8 +12,8 @@ const layouts = [
   { name: 'mobile', viewport: { width: 360, height: 800 }, isMobile: true },
 ];
 const entryPoints = {
-  Patient: ['/', 'GaonPulse Care'], ANM: ['/anm', 'GaonPulse Field'],
-  Doctor: ['/doctor', 'GaonPulse Clinic'], Lab: ['/lab', 'GaonPulse Lab'],
+  Patient: ['/', 'CareBrief Patient'], ANM: ['/anm', 'CareBrief Field'],
+  Doctor: ['/doctor', 'CareBrief Clinic'], Lab: ['/lab', 'CareBrief Lab'],
 };
 const button = (page, name) => page.getByRole('button', { name, exact: typeof name === 'string' });
 const label = (page, name) => page.getByLabel(name, { exact: true });

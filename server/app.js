@@ -95,7 +95,7 @@ export function createApp({
   });
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store');
-    const portal = req.get('X-GaonPulse-Portal');
+    const portal = req.get('X-CareBrief-Portal');
     requireValue(portal === undefined || portalRoles.has(portal), 'Choose a valid app.');
     /* State-changing requests need the app header. Other sites cannot send it without a CORS
        preflight, and this API never answers one, so forged cross-site requests are refused. */
@@ -218,7 +218,7 @@ export function createApp({
   });
 
   app.post('/api/account-setup', async (req, res) => {
-    requireValue(!req.portal || req.portal === 'patient', 'Set up your account in GaonPulse Care.', 403);
+    requireValue(!req.portal || req.portal === 'patient', 'Set up your account in CareBrief Patient.', 403);
     const body = req.body ?? {};
     const code = typeof body.code === 'string' ? body.code.replace(/[\s-]/g, '').toUpperCase() : '';
     requireValue(/^[0-9A-F]{24}$/.test(code), 'Enter the complete setup code.');

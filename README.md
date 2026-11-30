@@ -1,13 +1,13 @@
-# GaonPulse
+# CareBrief
 
-GaonPulse connects clinic appointments, lab results, medicines and home visits for a rural primary care block through four apps. Each app has its own sign-in and works on the same patient record within that role's permissions.
+CareBrief connects clinic appointments, lab results, medicines and home visits for a rural primary care block through four apps. Each app has its own sign-in and works on the same patient record within that role's permissions.
 
 | App | Entry point | What it does |
 | --- | --- | --- |
-| GaonPulse Care | `/` | Patients book visits, tick off medicine doses, see results compared with the usual range, carry a QR health card and see who opened their record. Family members can book on a patient's behalf. |
-| GaonPulse Field | `/anm` | ANMs plan the day's home visits, record readings with a live danger-sign check, note medicine adherence, register patients and book or check in clinic visits. |
-| GaonPulse Clinic | `/doctor` | Doctors run the OPD queue, see critical results and danger signs first, review results, prescribe, order tests, assign home visits and ask the record brief (Amazon Bedrock). |
-| GaonPulse Lab | `/lab` | Lab staff record samples with sample IDs, publish results with automatic flags, confirm critical values and print reports. |
+| CareBrief Patient | `/` | Patients book visits, tick off medicine doses, see results compared with the usual range, carry a QR health card and see who opened their record. Family members can book on a patient's behalf. |
+| CareBrief Field | `/anm` | ANMs plan the day's home visits, record readings with a live danger-sign check, note medicine adherence, register patients and book or check in clinic visits. |
+| CareBrief Clinic | `/doctor` | Doctors run the OPD queue, see critical results and danger signs first, review results, prescribe, order tests, assign home visits and ask the record brief (Amazon Bedrock). |
+| CareBrief Lab | `/lab` | Lab staff record samples with sample IDs, publish results with automatic flags, confirm critical values and print reports. |
 
 All four apps work in English, हिन्दी, मराठी, বাংলা and தமிழ் (switch from the sidebar or the sign-in screen). Patients can also listen to their medicines, results and next visit in Hindi or English, voiced by Amazon Polly.
 

@@ -2,25 +2,25 @@ import { FlaskConical, HeartPulse, MapPinHouse, Stethoscope } from 'lucide-react
 
 export const portals = {
   patient: {
-    name: 'GaonPulse Care', audience: 'Patient and family', href: '/', icon: HeartPulse,
+    name: 'CareBrief Patient', audience: 'Patient and family', href: '/', icon: HeartPulse,
     identifier: 'Patient or family account ID',
     description: 'Book clinic visits, keep up with your medicines and results, and see who opened your record.',
     resetHelp: 'Ask your ANM or clinic to help reset your password.',
   },
   anm: {
-    name: 'GaonPulse Field', audience: 'ANM', href: '/anm', icon: MapPinHouse,
+    name: 'CareBrief Field', audience: 'ANM', href: '/anm', icon: MapPinHouse,
     identifier: 'ANM account ID',
     description: 'Plan the day’s home visits, catch danger signs early, and book clinic visits for your village.',
     resetHelp: 'Contact your facility administrator to reset your password.',
   },
   doctor: {
-    name: 'GaonPulse Clinic', audience: 'Doctor', href: '/doctor', icon: Stethoscope,
+    name: 'CareBrief Clinic', audience: 'Doctor', href: '/doctor', icon: Stethoscope,
     identifier: 'Doctor account ID',
     description: 'Run the OPD queue, see urgent results first, prescribe, and reply to ANM home visits.',
     resetHelp: 'Contact your facility administrator to reset your password.',
   },
   lab: {
-    name: 'GaonPulse Lab', audience: 'Lab staff', href: '/lab', icon: FlaskConical,
+    name: 'CareBrief Lab', audience: 'Lab staff', href: '/lab', icon: FlaskConical,
     identifier: 'Lab account ID',
     description: 'Track samples, flag critical values, and publish results straight to the patient record.',
     resetHelp: 'Contact your facility administrator to reset your password.',

@@ -71,7 +71,7 @@ function AccountSetup({ onFinish, onBack }) {
 }
 
 export default function Login({ portal, signIn, startupError }) {
-  const storageKey = `gaonpulse-sign-in-${portal}`;
+  const storageKey = `carebrief-sign-in-${portal}`;
   const [screen, setScreen] = useState(() => splashSeen(storageKey) ? 'signin' : 'splash');
   const [account, setAccount] = useState('');
   const [password, setPassword] = useState('');
